@@ -29,6 +29,7 @@ $lang = array_merge($lang, [
 	'ACP_BEYONDBOT_STATUS_NEVER' => 'never',
 	'ACP_BEYONDBOT_STATUS_ERROR' => 'Last API error (the bot is paused until it is fixed)',
 	'ACP_BEYONDBOT_CLEAR_ERROR' => 'Clear the error and try again',
+	'ACP_BEYONDBOT_ERROR_RETRY' => 'The bot tries again by itself: on the next cron run after a new key is saved, and otherwise every 10 minutes. The button tries again now.',
 	'ACP_BEYONDBOT_UPDATE_DOCS' => 'Update the docs now',
 	'ACP_BEYONDBOT_DOCS_QUEUED' => 'The docs index will update on the next cron runs.',
 	'ACP_BEYONDBOT_ERROR_CLEARED' => 'Error cleared. Waiting questions will be tried again on the next cron run.',

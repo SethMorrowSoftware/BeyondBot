@@ -78,6 +78,7 @@ services:
             - '@dbal.conn'
             - '@sethmorrow.beyondbot.store'
             - '@sethmorrow.beyondbot.worker'
+            - '@sethmorrow.beyondbot.settings'
         calls:
             - [set_name, [cron.task.beyondbot_process_queue]]
         tags:
