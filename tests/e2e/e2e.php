@@ -469,6 +469,86 @@ $phpbb_container->get('sethmorrow.beyondbot.store')->wake_waiting();
 run_queue();
 check((queued($pw['post_id'])['status'] ?? '') === 'done', 'once the error is cleared, waiting questions are answered');
 
+// ------------------------------------------------------------------ the bot gets going again by itself (1.1.2)
+// A key that expired at the end of the month once kept the bot quiet
+// until someone found the Clear button. Now a different key ends the pause
+// on the next cron run, by whatever route it was saved, and the same key
+// is tried again every few minutes.
+$bs = $phpbb_container->get('sethmorrow.beyondbot.settings');
+$key0 = (string) $config_text->get('beyondbot_api_key');
+$daily0 = (int) $config['beyondbot_user_daily'];
+$config->set('beyondbot_user_daily', 100);
+$frank = member('Frank Again', 10);
+$fake_calls = fn () => count(fake_requests());
+$drop = function (int $post_id) use ($db, $prefix) {
+	$db->sql_query('DELETE FROM ' . $prefix . 'beyondbot_queue WHERE post_id = ' . $post_id);
+};
+
+// The same key, after the wait.
+$h1 = post_as($frank, $forum_id, null, '@Beyond Bot MARKER_AUTH', 'Refused again');
+run_queue();
+check($bs->has_error(), 'a refused key pauses the bot');
+check((string) $config['beyondbot_error_key'] === $bs->key_tag() && (int) $config['beyondbot_error_time'] >= time() - 5,
+	'the pause remembers which key was refused, and when', $config['beyondbot_error_key'] . ' ' . $config['beyondbot_error_time']);
+$h2 = post_as($frank, $forum_id, null, '@Beyond Bot asked during the pause', 'During the pause');
+$before = $fake_calls();
+run_queue();
+check($fake_calls() === $before, 'within the wait, the same key is not tried again');
+$config->set('beyondbot_error_time', time() - sethmorrow\beyondbot\core\settings::ERROR_RETRY_SECONDS - 1);
+$before = $fake_calls();
+run_queue();
+check($fake_calls() === $before + 1 && $bs->has_error(), 'after the wait, a key that is still refused costs one try and pauses again');
+check((int) $config['beyondbot_error_time'] >= time() - 5, 'and the wait starts over');
+check((queued($h2['post_id'])['status'] ?? '') === 'pending', 'the other question keeps waiting');
+// The key works again (credit topped up): the refused question is gone, the wait is over.
+$drop($h1['post_id']);
+$config->set('beyondbot_error_time', time() - sethmorrow\beyondbot\core\settings::ERROR_RETRY_SECONDS - 1);
+run_queue();
+check(!$bs->has_error(), 'after the wait, a key that works again ends the pause with no admin action', (string) $config['beyondbot_last_error']);
+check((queued($h2['post_id'])['status'] ?? '') === 'done', 'and the question asked during the pause is answered');
+
+// A different key: the pause ends on the next run, the wait does not apply.
+$h3 = post_as($frank, $forum_id, null, '@Beyond Bot MARKER_AUTH', 'Refused once more');
+run_queue();
+check($bs->has_error(), 'refused again');
+$h4 = post_as($frank, $forum_id, null, '@Beyond Bot asked before the new key', 'Before the new key');
+$drop($h3['post_id']);
+$config_text->set('beyondbot_api_key', 'sk-ant-test-1111111111111111111111');   // not through the admin panel
+run_queue();
+check(!$bs->has_error(), 'a different key ends the pause on the next cron run, wherever it was saved');
+check((queued($h4['post_id'])['status'] ?? '') === 'done', 'and the waiting question is answered at once');
+$config_text->set('beyondbot_api_key', $key0);
+
+// An error stored by 1.1.1 (no key tag, no time) is tried at once after the update.
+$config->set('beyondbot_last_error', 'The API key was refused: from an older version');
+$config->set('beyondbot_error_key', '');
+$config->set('beyondbot_error_time', 0);
+$h5 = post_as($frank, $forum_id, null, '@Beyond Bot asked under an old pause', 'Old pause');
+run_queue();
+check(!$bs->has_error() && (queued($h5['post_id'])['status'] ?? '') === 'done', 'an error stored before 1.1.2 does not hold the bot');
+
+// No key at all is still a pause the bot cannot end by itself.
+$config->set('beyondbot_last_error', 'The API key was refused: none saved');
+$config->set('beyondbot_error_time', 0);
+$config_text->set('beyondbot_api_key', '');
+check(!$bs->error_retry_due(time()), 'with no key saved there is nothing to retry');
+$config_text->set('beyondbot_api_key', $key0);
+$config->set('beyondbot_last_error', '');
+
+// ------------------------------------------------------------------ a run that died
+// A run cut off part way (a web server ending a long request) once kept
+// the queue lock for phpBB's hour. It is taken over after ten minutes now.
+$stale = sethmorrow\beyondbot\cron\task\process_queue::LOCK_STALE_SECONDS;
+$h6 = post_as($frank, $forum_id, null, '@Beyond Bot asked while a run is stuck', 'Stuck run');
+$config->set('beyondbot_queue_lock', (time() - 120) . ' a1b2c3', false);
+run_queue();
+check((queued($h6['post_id'])['status'] ?? '') === 'pending', 'a lock stamped two minutes ago is left alone (that run may still be working)');
+$config->set('beyondbot_queue_lock', (time() - $stale - 1) . ' a1b2c3', false);
+run_queue();
+check((queued($h6['post_id'])['status'] ?? '') === 'done', 'a lock older than ten minutes is taken over and the question answered');
+check((string) $config['beyondbot_queue_lock'] === '0', 'and the lock is free after the run', (string) $config['beyondbot_queue_lock']);
+$config->set('beyondbot_user_daily', $daily0);
+
 // ------------------------------------------------------------------ spend cap and kill switch
 $config->set('beyondbot_month_cap', '0');
 $db->sql_query('DELETE FROM ' . $prefix . 'beyondbot_queue WHERE post_id = ' . $pa['post_id']);

@@ -114,9 +114,56 @@ class settings
 		return $list ?: output_filter::DEFAULT_DOMAINS;
 	}
 
-	public function set_error(string $message): void
+	/** How long a refused key (with no new key saved) waits before the bot tries it again. */
+	public const ERROR_RETRY_SECONDS = 600;
+
+	/** A short tag of the saved key, so a stored error can tell whether the key has changed since. */
+	public function key_tag(): string
+	{
+		$key = $this->api_key();
+		return $key === '' ? '' : substr(hash('sha256', $key), 0, 16);
+	}
+
+	/**
+	 * Pause the bot after the API refused the key or the model. The key it
+	 * refused and the time are kept beside the message, so the pause ends
+	 * by itself: at once when a different key is saved, by any route, and
+	 * otherwise every ERROR_RETRY_SECONDS, for one more try (a key whose
+	 * credit was topped up, or a model that came back).
+	 */
+	public function set_error(string $message, ?int $now = null): void
 	{
 		$this->config->set('beyondbot_last_error', mb_substr($message, 0, 255));
+		$this->config->set('beyondbot_error_key', $this->key_tag());
+		$this->config->set('beyondbot_error_time', (int) ($now ?? time()));
+	}
+
+	public function clear_error(): void
+	{
+		$this->config->set('beyondbot_last_error', '');
+	}
+
+	public function has_error(): bool
+	{
+		return (string) $this->config['beyondbot_last_error'] !== '';
+	}
+
+	/**
+	 * True when a stored error should no longer hold the bot: the key was
+	 * changed since it was refused, or the retry wait is over. An error
+	 * stored by an older version (no key tag, no time) is due at once.
+	 */
+	public function error_retry_due(int $now): bool
+	{
+		if (!$this->has_error() || $this->api_key() === '')
+		{
+			return false;
+		}
+		if ((string) $this->config['beyondbot_error_key'] !== $this->key_tag())
+		{
+			return true;
+		}
+		return $now - (int) $this->config['beyondbot_error_time'] >= self::ERROR_RETRY_SECONDS;
 	}
 
 	public function get(string $name)

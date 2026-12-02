@@ -98,9 +98,16 @@ Recommended:
 | New reports per day, whole board | 20 | one report per topic; later posts fill it in |
 | GitHub repository for issues | SethMorrowSoftware/OpenXTalk-Beyond | where the Create GitHub issue button points |
 
-If the API refuses the key (revoked, out of credit), the bot pauses, the
-status panel and the board's error log say why, and waiting questions are
-tried again once you fix the key and press **Clear the error**.
+If the API refuses the key (revoked, expired, out of credit), the bot
+pauses, and the status panel and the board's error log say why. Nothing is
+lost: waiting questions are answered as soon as the bot can call Claude
+again. It tries again by itself on the next cron run after a different key
+is saved, and every 10 minutes with the same key (credit topped up, say).
+**Clear the error** tries again at once.
+
+A cron run that dies part way (a web server cutting a long request off,
+say) frees the bot's queue lock within 10 minutes; before 1.1.2 it held
+it for an hour.
 
 ## The docs bundle
 

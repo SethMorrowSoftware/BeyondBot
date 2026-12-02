@@ -55,13 +55,21 @@ class worker
 	/**
 	 * @return array<string,int> how many jobs ended how
 	 */
-	public function run(int $limit, float $budget = 90.0): array
+	/**
+	 * @param callable|null $before_job called before each question, so the
+	 *                                  cron task can show its lock is still alive
+	 */
+	public function run(int $limit, float $budget = 90.0, ?callable $before_job = null): array
 	{
 		$this->language->add_lang('common', 'sethmorrow/beyondbot');
 		$deadline = microtime(true) + $budget;
 		$tally = [];
 		foreach ($this->store->due_jobs($limit, $this->now()) as $job)
 		{
+			if ($before_job)
+			{
+				$before_job();
+			}
 			$outcome = $this->process($job);
 			$tally[$outcome] = ($tally[$outcome] ?? 0) + 1;
 			if ($outcome === 'paused' || microtime(true) >= $deadline)
@@ -370,9 +378,12 @@ class worker
 			// cron task check it) until the admin clears it or saves a new key.
 			$this->store->update_job($job_id, ['next_try' => $now + 3600, 'reason' => 'API key or model refused']);
 			$this->store->log($log + ['outcome' => 'paused', 'detail' => $detail]);
-			if ((string) $this->settings->get('last_error') !== $e->getMessage())
+			// Written every time, so the retry clock and the refused key's
+			// tag are fresh; the critical log only hears of a new message.
+			$is_new = (string) $this->settings->get('last_error') !== $e->getMessage();
+			$this->settings->set_error($e->getMessage(), $now);
+			if ($is_new)
 			{
-				$this->settings->set_error($e->getMessage());
 				$this->log?->add('critical', $this->settings->bot_user_id(), '127.0.0.1', 'LOG_BEYONDBOT_API_ERROR', false, [$e->getMessage()]);
 			}
 			return 'paused';
