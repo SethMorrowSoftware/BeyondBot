@@ -99,7 +99,7 @@ class responder
 			],
 			[
 				'name' => 'search_docs',
-				'description' => 'Search the OXT-Beyond documentation (dictionary, glossary, guides, LiveCode Builder docs, release notes, changelog) and the xTalk Suite extension docs (sodiumxt, curlxt, box2dxt and the rest). Keyword search: use the words the docs would use, such as handler names, property names or extension names. Returns the best matching pieces with links. Search again with other words if the first results miss.',
+				'description' => 'Search the OXT-Beyond documentation (dictionary, glossary, guides, the built-in libraries and widgets, LiveCode Builder docs, release notes, changelog), what OXT-Beyond Experimental does differently, OXT-Beyond\'s source code (a map of its folders and files, what each tool, workflow and IDE library does, the developer docs) and the xTalk Suite extension docs (sodiumxt, curlxt, box2dxt and the rest). Keyword search: use the words the docs would use, such as handler names, property names or extension names. Returns the best matching pieces with links. Search again with other words if the first results miss.',
 				'inputSchema' => [
 					'type' => 'object',
 					'properties' => [

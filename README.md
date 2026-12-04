@@ -3,15 +3,18 @@
 A phpBB 3.3 extension, by Seth Morrow, that adds a forum member called
 **Beyond Bot**. When someone writes `@Beyond Bot` in a post in one of the
 forums you choose, it answers in the topic, using Claude and the
-OpenXTalk-Beyond and xTalk Suite documentation.
+OpenXTalk-Beyond, OXT-Beyond Experimental and xTalk Suite documentation
+and source.
 
 - It answers only in the forums you pick (for openxtalk.org, the
   OXT-Beyond sections), only to members with enough posts, and only
   within the daily, per-topic and monthly spend limits you set.
 - It looks things up before it answers: Claude gets two read-only tools
   over a docs index built from the OXT-Beyond dictionary, glossary,
-  guides and changelog and every xTalk Suite member's docs, and links
-  what it used.
+  guides and changelog, the built-in libraries' and widgets' own docs,
+  what OXT-Beyond Experimental does differently, a map of OXT-Beyond's
+  source and what its tools and workflows do, and every xTalk Suite
+  member's docs, and links what it used.
 - Every answer quotes the question, ends with a line saying it was
   written by AI, and is logged in the admin panel with its model, tokens,
   cost and the docs it looked up.
@@ -92,7 +95,7 @@ Recommended:
 | Model | Sonnet 5.5 | Opus 5.5 costs about twice as much per token |
 | Effort | Medium | how hard the model thinks; higher costs more |
 | Sites answers may link to | openxtalk.org, github.com, sethmorrowsoftware.github.io | |
-| Docs bundle | this repository's `knowledge` release | rebuilt weekly from OXT-Beyond and the xTalk Suite |
+| Docs bundle | this repository's `knowledge` release | rebuilt from OXT-Beyond, OXT-Beyond Experimental and the xTalk Suite: within a day of a release, weekly for docs changes |
 | Save bug reports | on | only where the bot answers, unless you tick forums below |
 | Also read every new topic in | none | each new topic there costs about a tenth of a cent on Haiku 5.5 |
 | New reports per day, whole board | 20 | one report per topic; later posts fill it in |
@@ -111,15 +114,36 @@ it for an hour.
 
 ## The docs bundle
 
-`tools/build_knowledge.py` reads an OXT-Beyond checkout and an
-xtalk-suite checkout and writes a gzipped NDJSON bundle with a
-precomputed search index, plus `manifest.json` (size and SHA-256).
-`.github/workflows/knowledge.yml` rebuilds it every Monday and publishes
-it on the `knowledge` release when the sources changed. Forums check
-the manifest about once a week, download only a changed bundle, verify
-it, and load it in steps across cron runs; the old index answers until
-the new one is complete. `tools/primer.md` is Beyond Bot's standing
-instructions; it travels in the bundle.
+`tools/build_knowledge.py` reads an OXT-Beyond checkout, a
+beyond-experimental checkout and an xtalk-suite checkout and writes a
+gzipped NDJSON bundle with a precomputed search index, plus
+`manifest.json` (size and SHA-256). From OXT-Beyond it takes:
+
+- the Dictionary and glossary, the Builder language, the Data Grid and
+  mergJSON entries, and the doc comments of every built-in script
+  library, LCB library, widget and module and of the IDE's libraries
+  (the Dictionary's own source for them: asyncShell, workerStart...);
+- the guides (`docs/guides`, the IDE's `ide/Documentation/guides`, the
+  widgets' guides), the release notes, the newest six releases of
+  `CHANGELOG.md` whole, and the `changelog/` lines merged since;
+- the codebase: a map of its folders and files, what each tool, CI
+  workflow and IDE library says it does at its top, the developer docs
+  and every README.
+
+From beyond-experimental it keeps only what differs from OXT-Beyond's
+(its own changelog sections and pending lines, and every page or entry
+whose text is its own), marked "OXT-Beyond Experimental". The primer
+names the newest published release of each (the workflow asks GitHub
+for the newest `v*` tag), and calls a version whose changelog is
+written but whose tag is not out yet "being prepared".
+
+`.github/workflows/knowledge.yml` runs daily: a new release tag (or a
+change to the builder or primer) is published the same day, and a
+change to the docs alone on Mondays. Forums check the manifest about
+once a week (or at once with **Update now**), download only a changed
+bundle, verify it, and load it in steps across cron runs; the old index
+answers until the new one is complete. `tools/primer.md` is Beyond
+Bot's standing instructions; it travels in the bundle.
 
 ## Development
 
