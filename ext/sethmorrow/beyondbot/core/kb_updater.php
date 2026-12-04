@@ -209,6 +209,7 @@ class kb_updater
 				$state['primer'] = (string) ($row['header']['primer'] ?? '');
 				$state['built_at'] = (string) ($row['header']['built_at'] ?? '');
 				$state['oxt_release'] = (string) ($row['header']['oxt_release'] ?? '');
+				$state['experimental_release'] = (string) ($row['header']['experimental_release'] ?? '');
 			}
 			else if (isset($row['chunk']))
 			{
@@ -253,7 +254,15 @@ class kb_updater
 		$this->config->set('beyondbot_kb_gen', $gen);
 		$this->config->set('beyondbot_kb_sha', $state['manifest']['sha256']);
 		$this->config->set('beyondbot_kb_built', substr((string) ($state['built_at'] ?? ''), 0, 32));
-		$this->config->set('beyondbot_kb_release', mb_substr((string) ($state['oxt_release'] ?? ''), 0, 100));
+		// The status panel's "Release": OXT-Beyond's, and Experimental's
+		// version when the bundle names one (bundles from 1.1.3's builder).
+		$release = (string) ($state['oxt_release'] ?? '');
+		$experimental = strtok((string) ($state['experimental_release'] ?? ''), ' ');
+		if ($experimental !== false && $experimental !== '' && $experimental !== 'unknown')
+		{
+			$release .= '; Experimental ' . $experimental;
+		}
+		$this->config->set('beyondbot_kb_release', mb_substr($release, 0, 100));
 		$this->config->set('beyondbot_kb_chunks', $got);
 		$this->config->set('beyondbot_kb_checked', time());
 		$this->kb->clear($old);

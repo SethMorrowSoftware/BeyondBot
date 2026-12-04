@@ -1,13 +1,23 @@
-# Rebuilds Beyond Bot's docs bundle from OXT-Beyond and the xTalk Suite
-# and publishes it on the "knowledge" release, where forums fetch it
-# (the extension's default "Docs bundle address").
-# Safe: reads only the two public docs repositories; its only right is
-# writing this repository's releases. No secrets beyond GITHUB_TOKEN.
+# Rebuilds Beyond Bot's docs bundle from OXT-Beyond, OXT-Beyond
+# Experimental and the xTalk Suite, and publishes it on the "knowledge"
+# release, where forums fetch it (the extension's default "Docs bundle
+# address").
+# Safe: reads only the three public source repositories and their
+# releases; its only right is writing this repository's releases. No
+# secrets beyond GITHUB_TOKEN.
+#
+# It runs daily, so a release of OXT-Beyond or Experimental (a new tag)
+# reaches the bundle within a day: the primer names the newest published
+# release of each, and a version whose changelog is written but whose
+# tag is not out yet is called "being prepared". A change to the docs
+# alone is published once a week (Mondays), as before, or on a manual
+# run; forums check the manifest about once a week either way, and an
+# admin's "Update now" fetches it at once.
 name: knowledge
 
 on:
   schedule:
-    - cron: "17 6 * * 1"   # Mondays; forums check about once a week
+    - cron: "17 6 * * *"
   workflow_dispatch:
     inputs:
       force:
@@ -26,13 +36,54 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      # Docs and the parts of the source the bundle describes: the
+      # libraries' doc comments, the tools' and workflows' own words.
+      # The map of every folder and file comes from git, not the disk.
       - uses: actions/checkout@v7
         with:
           repository: SethMorrowSoftware/OpenXTalk-Beyond
           path: _src/oxt
           sparse-checkout: |
             /docs/
+            /changelog/
             /*.md
+            **/*.md
+            !/thirdparty/
+            /ide/Documentation/dictionary/
+            /ide/Toolset/libraries/
+            /mergjson/
+            /extensions/
+            /libscript/src/*.lcb
+            /engine/src/*.lcb
+            /tools/**/*.py
+            /tools/**/*.sh
+            /prebuilt/**/*.sh
+            /.github/workflows/
+            /Makefile
+            /config.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v7
+        with:
+          repository: SethMorrowSoftware/beyond-experimental
+          path: _src/experimental
+          sparse-checkout: |
+            /docs/
+            /changelog/
+            /*.md
+            **/*.md
+            !/thirdparty/
+            /ide/Documentation/dictionary/
+            /ide/Toolset/libraries/
+            /mergjson/
+            /extensions/
+            /libscript/src/*.lcb
+            /engine/src/*.lcb
+            /tools/**/*.py
+            /tools/**/*.sh
+            /prebuilt/**/*.sh
+            /.github/workflows/
+            /Makefile
+            /config.py
           sparse-checkout-cone-mode: false
       - uses: actions/checkout@v7
         with:
@@ -41,36 +92,57 @@ jobs:
           sparse-checkout: |
             **/*.md
           sparse-checkout-cone-mode: false
+      - name: Newest published releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The newest release that is out (not a draft) of each line; the
+          # v* tags are the IDE's releases (runtimes-* and web-* are not).
+          latest() {
+            gh api "repos/$1/releases?per_page=50" \
+              -q '[.[] | select(.draft == false) | .tag_name | select(startswith("v"))][0] // ""'
+          }
+          echo "OXT_TAG=$(latest SethMorrowSoftware/OpenXTalk-Beyond)" >> "$GITHUB_ENV"
+          echo "EXPERIMENTAL_TAG=$(latest SethMorrowSoftware/beyond-experimental)" >> "$GITHUB_ENV"
       - name: Build
         run: |
           python3 -m unittest discover -s tools/tests
-          python3 tools/build_knowledge.py --oxt _src/oxt --suite _src/suite \
+          python3 tools/build_knowledge.py --oxt _src/oxt --experimental _src/experimental --suite _src/suite \
             --oxt-ref "$(git -C _src/oxt rev-parse HEAD)" \
-            --suite-ref "$(git -C _src/suite rev-parse HEAD)" --out _out
+            --experimental-ref "$(git -C _src/experimental rev-parse HEAD)" \
+            --suite-ref "$(git -C _src/suite rev-parse HEAD)" \
+            --oxt-tag "$OXT_TAG" --experimental-tag "$EXPERIMENTAL_TAG" --out _out
           cat _out/manifest.json
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           tag=knowledge
           if ! gh release view "$tag" > /dev/null 2>&1; then
             gh release create "$tag" --title "Beyond Bot docs bundle" --latest=false \
-              --notes "The docs index Beyond Bot forums download. Rebuilt weekly from OXT-Beyond and the xTalk Suite by .github/workflows/knowledge.yml."
+              --notes "The docs index Beyond Bot forums download. Rebuilt from OXT-Beyond, OXT-Beyond Experimental and the xTalk Suite by .github/workflows/knowledge.yml."
           fi
           old=""
           if gh release download "$tag" -p manifest.json -O _old.json 2> /dev/null; then
-            # Same sources and same primer and builder: nothing to publish
-            # (built_at alone differs, and would make every forum reload).
+            # Nothing to publish when the primer and builder are the same
+            # (the releases are in the primer) and either the sources are
+            # too or this is a daily run that is not Monday's: built_at
+            # alone would make every forum reload, and a docs change can
+            # wait for the weekly run.
             if [ "$FORCE" != "true" ] && python3 - <<'PY'
-          import json, sys
+          import datetime, json, os, sys
           a, b = json.load(open("_old.json")), json.load(open("_out/manifest.json"))
-          same = a.get("sources") == b.get("sources") and a.get("builder") == b.get("builder")
-          sys.exit(0 if same else 1)
+          weekly = os.environ["EVENT"] != "schedule" or datetime.datetime.now(datetime.timezone.utc).weekday() == 0
+          if a.get("builder") != b.get("builder"):
+              sys.exit(1)
+          sys.exit(1 if weekly and a.get("sources") != b.get("sources") else 0)
           PY
             then
-              echo "Sources unchanged; nothing published."
+              echo "Nothing to publish today (same releases, primer and builder; docs changes wait for Monday)."
               exit 0
             fi
             old=$(python3 -c 'import json; print(json.load(open("_old.json"))["file"])')
