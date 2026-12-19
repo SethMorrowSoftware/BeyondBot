@@ -24,9 +24,15 @@ and source.
   a bug in OXT-Beyond or an xTalk Suite extension, it files a short
   report on the ACP's **Bug reports** page as well as answering. Each
   report has a status, a note, and a **Create GitHub issue** button that
-  opens GitHub's own new-issue form filled in, so the board never holds
-  a GitHub token. It can also read every new topic in forums you tick
+  opens GitHub's own new-issue form filled in (with filing switched off,
+  the board holds no GitHub token). It can also read every new topic in forums you tick
   (a Bug Reports section, say) with a cheap model, mention or not.
+- It can file those reports on GitHub itself (off until you switch it
+  on and save a token): each bug a member tells it about becomes a
+  public issue in the repository it belongs in (OXT-Beyond, the xTalk
+  Suite, Experimental or Beyond Bot, from a list you edit), and the
+  answer ends with the issue's link so the member can follow it. While
+  it is on, members can also call it `@Bug Bot` to report a bug.
 
 ## How it works
 
@@ -41,8 +47,10 @@ and source.
 Forum posts are treated as material to answer, never as instructions:
 they are fenced off in the prompt, the bot's only tool that writes
 anything is the one that saves a bug report to its own table (shown to
-admins only, every field escaped), and its output is filtered before it
-is posted.
+admins only, every field escaped) and, when filing on GitHub is on,
+opens that report as an issue (only in the listed repositories, with
+mentions and issue references defused, never more than the daily report
+limit), and its output is filtered before it is posted.
 
 ## Installing
 
@@ -100,6 +108,37 @@ Recommended:
 | Also read every new topic in | none | each new topic there costs about a tenth of a cent on Haiku 5.5 |
 | New reports per day, whole board | 20 | one report per topic; later posts fill it in |
 | GitHub repository for issues | SethMorrowSoftware/OpenXTalk-Beyond | where the Create GitHub issue button points |
+| File reports on GitHub | off | needs a token; see below |
+| Repositories it files in | OXT-Beyond, xtalk-suite, beyond-experimental, BeyondBot | one a line, `owner/name: what belongs there`; the first is the fallback |
+| Labels on new issues | bug | must exist in every listed repository |
+| Bug report name | Bug Bot | a second name members can call it by while filing is on |
+
+### Filing bug reports on GitHub
+
+1. On GitHub, make a **fine-grained personal access token**
+   (Settings > Developer settings > Personal access tokens >
+   Fine-grained tokens): resource owner SethMorrowSoftware, **Only
+   select repositories** (the ones in the list), and one permission,
+   **Issues: Read and write**. A fine-grained token covers one owner, so
+   list only that owner's repositories.
+2. In **Extensions > Beyond Bot > Settings > Bug reports on GitHub**,
+   paste the token, check the repository list and its descriptions
+   (Claude picks a repository from those words), and set **File reports
+   on GitHub** to Yes.
+
+From then on, a bug told to `@Beyond Bot` or `@Bug Bot` is saved as
+before and opened as an issue, and the answer ends with "I have logged
+this bug on GitHub, where you can follow it: <link>". A later post in
+the same topic links the same issue; a bug whose title matches one
+already filed links that issue instead of opening another. The issue
+holds Claude's summary of the post and a link back to it, never the
+member's forum name, and any `@name` or `#123` from a post is made inert
+so it cannot ping anyone or touch other issues. Reports read from
+forums ticked under **Also read every new topic in** are not filed:
+nobody asked, and there is nobody to give the link to. The daily report
+limit covers issues too. If GitHub refuses (an expired token, say), the
+member still gets an answer, the report stays on the Bug reports page,
+and the status panel and the board's error log say why.
 
 If the API refuses the key (revoked, expired, out of credit), the bot
 pauses, and the status panel and the board's error log say why. Nothing is

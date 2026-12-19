@@ -686,6 +686,128 @@ check($report_count() === $before, 'and nothing is saved, even if Claude asks');
 $config->set('beyondbot_reports_enabled', 1);
 $config->set('beyondbot_report_forum_ids', '');
 
+// ------------------------------------------------------------------ bug reports on GitHub (1.2.0)
+$gh_requests = function () use ($fake_log): array {
+	$f = $fake_log . '.github';
+	return is_file($f) ? array_map(fn ($l) => json_decode($l, true), array_filter(explode("\n", file_get_contents($f)))) : [];
+};
+$config_text = $phpbb_container->get('config_text');
+$issue_line = fn (int $topic_id) => implode("\n", array_map(fn ($p) => $p['post_text'], bot_posts($topic_id)));
+check((int) $config['beyondbot_issues_auto'] === 0, 'filing on GitHub is off after install');
+check((string) $config_text->get('beyondbot_github_token') === '', 'no GitHub token after install');
+check((string) $config['beyondbot_bug_name'] === 'Bug Bot', 'the bug report name is Bug Bot');
+check(array_keys(\sethmorrow\beyondbot\core\settings::parse_repos((string) $config_text->get('beyondbot_issue_repos')))[0] === 'SethMorrowSoftware/OpenXTalk-Beyond', 'the repository list starts with OXT-Beyond');
+$gina = member('Gina Gamer', 10);
+
+// Off (the 1.1 behaviour): "@Bug Bot" is nobody, and a bug told to the bot is not sent anywhere.
+$pg0 = post_as($gina, $forum_id, null, '@Bug Bot MARKER_BUG it crashes', 'Bug Bot while off');
+check(queued($pg0['post_id']) === null, 'with filing off, @Bug Bot is not answered');
+$settings_svc = $phpbb_container->get('sethmorrow.beyondbot.settings');
+check(!$settings_svc->issues_on(), 'and filing is not on');
+
+// On, but with no token: still not filing.
+$config->set('beyondbot_issues_auto', 1);
+check(!$settings_svc->issues_on(), 'switched on without a token, nothing is filed');
+$config_text->set('beyondbot_github_token', 'github_pat_e2e_test_token_0123456789');
+$config->set('beyondbot_github_api', $fake_url);
+$config->set('beyondbot_issue_labels', 'bug');
+check($settings_svc->issues_on(), 'with a token and the default repositories, filing is on');
+
+// A bug told to the bot is filed, in the repository Claude picked, and the answer links it.
+$pg1 = post_as($gina, $forum_id, null, "@Beyond Bot MARKER_BUG my stack crashes when I save it to Z:", 'Crash on save, filed');
+check((queued($pg1['post_id'])['kind'] ?? null) === '', 'a mention is still an answer');
+$n = count(fake_requests());
+$g = count($gh_requests());
+run_queue();
+$reqs = fake_requests();
+$tool = array_values(array_filter($reqs[$n]['body']['tools'] ?? [], fn ($t) => ($t['name'] ?? '') === 'record_bug_report'))[0] ?? [];
+$schema = $tool['input_schema'] ?? ($tool['inputSchema'] ?? []);
+check(($schema['properties']['repository']['enum'] ?? []) === array_keys($settings_svc->issue_repos()), 'Claude is asked which repository, from the admin\'s list', json_encode($schema['properties']['repository'] ?? null));
+check(str_contains($reqs[$n]['body']['system'][0]['text'] ?? '', 'filed as a public GitHub issue') && str_contains($reqs[$n]['body']['system'][0]['text'] ?? '', '- SethMorrowSoftware/xtalk-suite: '), 'the system prompt lists the repositories and what each is for');
+$gh = $gh_requests();
+check(count($gh) === $g + 1, 'one issue is opened', (count($gh) - $g) . ' requests');
+$i1 = $gh[$g] ?? [];
+check(($i1['repo'] ?? '') === 'SethMorrowSoftware/OpenXTalk-Beyond' && ($i1['method'] ?? '') === 'POST', 'in the repository Claude picked', json_encode($i1['repo'] ?? null));
+check(($i1['headers']['authorization'] ?? '') === 'Bearer github_pat_e2e_test_token_0123456789', 'with the saved token');
+check(($i1['body']['title'] ?? '') === 'Stack crashes when saving to a network drive' && ($i1['body']['labels'] ?? null) === ['bug'], 'with the report\'s title and the labels', json_encode($i1['body'] ?? null));
+check(str_contains($i1['body']['body'] ?? '', '### Steps to reproduce') && str_contains($i1['body']['body'] ?? '', '/viewtopic.php?p=' . $pg1['post_id'] . '#p' . $pg1['post_id']), 'its body is the report, linking the forum post', $i1['body']['body'] ?? '');
+check(!str_contains($i1['body']['body'] ?? '', 'Gina'), 'the member\'s forum name is not put on GitHub');
+$rg1 = $reports->for_topic($pg1['topic_id']);
+$url1 = 'https://github.com/SethMorrowSoftware/OpenXTalk-Beyond/issues/' . count($gh);
+check($rg1 && $rg1['issue_url'] === $url1 && $rg1['issue_repo'] === 'SethMorrowSoftware/OpenXTalk-Beyond' && $rg1['status'] === 'filed', 'the report remembers its issue and is marked filed', json_encode($rg1));
+$reply = $issue_line($pg1['topic_id']);
+check(str_contains($reply, $url1) && str_contains($reply, 'logged this bug on GitHub'), 'the answer links the issue so the member can follow it', $reply);
+check(strpos($reply, $url1) < strpos($reply, 'Answer written by AI'), 'above the AI footer');
+check(str_contains(json_encode($reqs[$n + 1]['body']['messages'][2] ?? ''), 'and filed on GitHub'), 'Claude is told it was filed');
+$lg = one('SELECT detail FROM ' . $prefix . "beyondbot_log WHERE outcome = 'answered' AND post_id = " . $pg1['post_id']);
+check($lg && str_contains($lg['detail'], 'issue new ' . $url1), 'the answer log names the issue', $lg['detail'] ?? '');
+
+// A later post in the same topic: the same issue, never a second one.
+$g = count($gh_requests());
+$pg2 = post_as($gina, $forum_id, $pg1['topic_id'], '@Beyond Bot MARKER_BUG2 it is version 0.2.9');
+run_queue();
+check(count($gh_requests()) === $g, 'a later post opens no second issue');
+$last = bot_posts($pg1['topic_id']);
+$last = end($last)['post_text'] ?? '';
+check(str_contains($last, $url1) && str_contains($last, 'This topic'), 'and its answer links the same issue', $last);
+
+// "@Bug Bot": a bug in an extension, filed in that repository; mentions and references defused.
+$pg3 = post_as($gina, $forum_id, null, '@Bug Bot MARKER_BUGEXT pdfxtOpen crashes the IDE', 'pdfxt crash');
+check((queued($pg3['post_id'])['kind'] ?? null) === 'bug', '@Bug Bot is queued as a bug report');
+$n = count(fake_requests());
+$g = count($gh_requests());
+run_queue();
+$reqs = fake_requests();
+check(str_contains($reqs[$n]['body']['messages'][0]['content'] ?? '', 'called you by your bug-report name'), 'Claude is told the member is reporting a bug');
+$gh = $gh_requests();
+$i3 = $gh[$g] ?? [];
+check(($i3['repo'] ?? '') === 'SethMorrowSoftware/xtalk-suite', 'an extension\'s bug goes to the suite repository', json_encode($i3['repo'] ?? null));
+check(!str_contains(json_encode($i3['body'] ?? [], JSON_UNESCAPED_UNICODE), '@everyone') && !preg_match('/(?<!p)#1\b/', $i3['body']['body'] ?? ''), 'a mention or issue reference from a post is made inert', json_encode($i3['body'] ?? [], JSON_UNESCAPED_UNICODE));
+$rg3 = $reports->for_topic($pg3['topic_id']);
+check($rg3 && str_ends_with($rg3['issue_url'], '/xtalk-suite/issues/' . count($gh)) && str_contains($issue_line($pg3['topic_id']), $rg3['issue_url']), 'and the answer links it', json_encode($rg3));
+
+// The same bug in a new topic: it links the issue already open rather than opening another.
+$g = count($gh_requests());
+$pg4 = post_as($gina, $forum_id, null, '@Beyond Bot MARKER_BUG my stack crashes on Z: too', 'Crash on save again');
+run_queue();
+$rg4 = $reports->for_topic($pg4['topic_id']);
+check(count($gh_requests()) === $g, 'a duplicate opens no issue');
+check($rg4 && $rg4['issue_url'] === $url1 && $rg4['status'] === 'duplicate', 'it points at the open issue and is marked a duplicate', json_encode($rg4));
+check(str_contains($issue_line($pg4['topic_id']), $url1) && str_contains($issue_line($pg4['topic_id']), 'already logged'), 'and the answer says it is already logged, with the link');
+
+// A repository Claude invents is never used: the first one on the list is.
+$g = count($gh_requests());
+$pg5 = post_as($gina, $forum_id, null, '@Beyond Bot MARKER_BUGNEW accents are ignored', 'Accents');
+run_queue();
+check((($gh_requests()[$g] ?? [])['repo'] ?? '') === 'SethMorrowSoftware/OpenXTalk-Beyond', 'a repository not on the list falls back to the first');
+
+// GitHub refuses: the report is kept, the member still gets an answer (no link), the admin is told once.
+$config_text->set('beyondbot_github_token', 'github_pat_refused_0123456789abcdef');
+$alice_bug = post_as($alice, $forum_id, null, '@Beyond Bot MARKER_BUGEXT another pdf one', 'Refused token');
+// Its title would match the filed pdfxt report and link that issue: clear it, so this one must be filed.
+$db->sql_query('DELETE FROM ' . $prefix . "beyondbot_reports WHERE title LIKE 'pdfxt crashes%'");
+run_queue();
+$rr = $reports->for_topic($alice_bug['topic_id']);
+check($rr !== null && $rr['issue_url'] === '' && $rr['status'] === 'new', 'a refused filing leaves the report saved for the admin', json_encode($rr));
+$rtext = $issue_line($alice_bug['topic_id']);
+check($rtext !== '' && !str_contains($rtext, 'github.com/SethMorrowSoftware/xtalk-suite/issues'), 'the member still gets an answer, without a link', $rtext);
+check(str_contains((string) $config['beyondbot_github_error'], 'refused the token'), 'the status panel says why', (string) $config['beyondbot_github_error']);
+check((int) one('SELECT COUNT(*) AS n FROM ' . LOG_TABLE . " WHERE log_operation = 'LOG_BEYONDBOT_GITHUB_ERROR'")['n'] === 1, 'the admin log hears of it once');
+check(!str_contains((string) $config['beyondbot_github_error'], 'github_pat'), 'the token is never in the error');
+
+// Switched off again: exactly the 1.1 behaviour.
+$config->set('beyondbot_issues_auto', 0);
+$config_text->set('beyondbot_github_token', 'github_pat_e2e_test_token_0123456789');
+$g = count($gh_requests());
+$pg6 = post_as($gina, $forum_id, null, '@Beyond Bot MARKER_BUGNEW accents again', 'Off again');
+$n = count(fake_requests());
+run_queue();
+$reqs = fake_requests();
+$tool = array_values(array_filter($reqs[$n]['body']['tools'] ?? [], fn ($t) => ($t['name'] ?? '') === 'record_bug_report'))[0] ?? [];
+check(!isset(($tool['input_schema'] ?? ($tool['inputSchema'] ?? []))['properties']['repository']), 'switched off, the tool asks for no repository');
+check(count($gh_requests()) === $g && !str_contains($issue_line($pg6['topic_id']), 'GitHub'), 'nothing is filed and no link is posted');
+check(str_contains($reqs[$n]['body']['system'][0]['text'] ?? '', 'Do not mention the tool or the report'), 'and the 1.1 instructions are back');
+
 // ------------------------------------------------------------------ the system cron
 // On the live board answers are posted by phpbbcli cron:run, with no web
 // session: that once logged about eleven PHP warnings per answer.

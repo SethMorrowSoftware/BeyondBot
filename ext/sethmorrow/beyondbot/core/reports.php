@@ -229,6 +229,44 @@ class reports
 		return (bool) $this->db->sql_affectedrows();
 	}
 
+	/**
+	 * Remember the GitHub issue a report was filed as (1.2.0), and mark it
+	 * filed. A report that is a duplicate of a filed one points at that
+	 * one's issue instead, and is marked a duplicate.
+	 */
+	public function set_issue(int $id, string $repo, string $url, int $now, bool $duplicate = false): void
+	{
+		$this->db->sql_query('UPDATE ' . $this->table . ' SET ' . $this->db->sql_build_array('UPDATE', [
+			'issue_repo' => mb_substr($repo, 0, 100),
+			'issue_url' => mb_substr($url, 0, 255),
+			'status' => $duplicate ? 'duplicate' : 'filed',
+			'updated' => $now,
+		]) . ' WHERE report_id = ' . $id);
+	}
+
+	/**
+	 * Which repository a report goes in: the one Claude named, when it is
+	 * one of the admin's; otherwise the admin's first.
+	 *
+	 * @param array<string,string> $repos owner/name => what belongs there
+	 */
+	public static function pick_repo(array $repos, $named): string
+	{
+		if (!$repos)
+		{
+			return '';
+		}
+		$named = is_string($named) ? trim($named) : '';
+		foreach (array_keys($repos) as $repo)
+		{
+			if (strcasecmp($repo, $named) === 0)
+			{
+				return $repo;
+			}
+		}
+		return (string) array_key_first($repos);
+	}
+
 	public function delete(int $id): void
 	{
 		$this->db->sql_query('DELETE FROM ' . $this->table . ' WHERE report_id = ' . $id);

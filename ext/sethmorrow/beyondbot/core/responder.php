@@ -31,26 +31,38 @@ class responder
 	protected array $options;
 	/** @var callable(array): string|null saves a bug report, returns what Claude is told */
 	protected $reporter;
+	/** @var array<string,string> repositories reports are filed in (empty: not filed) */
+	protected array $repos;
 
 	/**
 	 * @param array $options model, effort, max_tokens, system, and
 	 *                       reporter: a callable that saves a bug report
-	 *                       (when set, Claude gets the record_bug_report tool)
+	 *                       (when set, Claude gets the record_bug_report tool),
+	 *                       and repos: owner/name => what belongs there,
+	 *                       when reports are filed on GitHub
 	 */
 	public function __construct(gateway $gateway, knowledge $knowledge, array $options)
 	{
 		$this->gateway = $gateway;
 		$this->knowledge = $knowledge;
 		$this->reporter = $options['reporter'] ?? null;
-		unset($options['reporter']);
+		$this->repos = $options['repos'] ?? [];
+		unset($options['reporter'], $options['repos']);
 		$this->options = $options + ['effort' => 'medium', 'max_tokens' => 8000];
 	}
 
-	/** The tool that saves a bug report. It writes only to the board's own reports table. */
-	public static function report_tool(): array
+	/**
+	 * The tool that saves a bug report. It writes only to the board's own
+	 * reports table; when $repos is given (1.2.0, issues filed on GitHub)
+	 * it also asks which of those repositories the bug belongs in, and
+	 * the worker files it there.
+	 *
+	 * @param array<string,string> $repos owner/name => what belongs there
+	 */
+	public static function report_tool(array $repos = []): array
 	{
 		$text = static fn (string $d) => ['type' => 'string', 'description' => $d];
-		return [
+		$tool = [
 			'name' => self::REPORT_TOOL,
 			'description' => 'Save a bug report for the OXT-Beyond maintainers to look at later. Use it only when a post describes a bug in OXT-Beyond or an xTalk Suite extension: something that does not work as the docs say, a crash, a wrong result, a broken build or download. Not for questions, how-to help, feature requests or a mistake in the member\'s own script. Use it at most once per answer. It does not reply to anyone; still answer the member as usual.',
 			'inputSchema' => [
@@ -69,15 +81,27 @@ class responder
 				'additionalProperties' => false,
 			],
 		];
+		if ($repos)
+		{
+			$names = array_keys($repos);
+			$tool['description'] = str_replace('Save a bug report for the OXT-Beyond maintainers to look at later.', 'Save a bug report for the OXT-Beyond maintainers and file it as a public GitHub issue.', $tool['description']);
+			$tool['inputSchema']['properties']['repository'] = [
+				'type' => 'string',
+				'enum' => $names,
+				'description' => 'The GitHub repository the bug belongs in. ' . implode(' ', array_map(static fn ($r, $w) => $r . ($w !== '' ? ': ' . $w . '.' : '.'), $names, $repos)) . ' If unsure, use ' . $names[0] . '.',
+			];
+			$tool['inputSchema']['required'][] = 'repository';
+		}
+		return $tool;
 	}
 
 	/** @return list<array> the docs tools, plus the report tool when $with_report */
-	public static function tools(bool $with_report = false): array
+	public static function tools(bool $with_report = false, array $repos = []): array
 	{
 		$tools = self::docs_tools();
 		if ($with_report)
 		{
-			$tools[] = self::report_tool();
+			$tools[] = self::report_tool($repos);
 		}
 		return $tools;
 	}
@@ -134,7 +158,7 @@ class responder
 					'max_tokens' => (int) $this->options['max_tokens'],
 					'effort' => $this->options['effort'],
 					'system' => $this->options['system'],
-					'tools' => self::tools($this->reporter !== null),
+					'tools' => self::tools($this->reporter !== null, $this->repos),
 					'tool_choice' => $last ? 'none' : 'auto',
 					'messages' => $messages,
 				]);
@@ -189,7 +213,7 @@ class responder
 					'max_tokens' => min(self::MAX_RECOVERY_TOKENS, 2 * (int) $this->options['max_tokens']),
 					'effort' => 'low',
 					'system' => $this->options['system'],
-					'tools' => self::tools($this->reporter !== null),
+					'tools' => self::tools($this->reporter !== null, $this->repos),
 					'tool_choice' => 'none',
 					'messages' => $messages,
 				]);
@@ -236,7 +260,7 @@ class responder
 			'max_tokens' => (int) $this->options['max_tokens'],
 			'effort' => $this->options['effort'],
 			'system' => $this->options['system'],
-			'tools' => [self::report_tool()],
+			'tools' => [self::report_tool($this->repos)],
 			'tool_choice' => 'auto',
 			'messages' => [['role' => 'user', 'content' => $user_turn]],
 		]);

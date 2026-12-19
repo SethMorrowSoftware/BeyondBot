@@ -89,4 +89,26 @@ final class PromptTest extends TestCase
 		$this->assertSame(1, substr_count($t, '</question>'), 'a post cannot close the block');
 		$this->assertStringContainsString('post_id="9"', $t);
 	}
+
+	public function testIssueNoteWhenReportsAreFiled(): void
+	{
+		$repos = ['o/main' => 'the IDE', 'o/ext' => ''];
+		$on = prompt::system('Primer', 'Extra', [], true, $repos);
+		$this->assertStringContainsString('record_bug_report tool', $on);
+		$this->assertStringContainsString(prompt::ISSUE_NOTE . "\n- o/main: the IDE\n- o/ext\n\n" . prompt::ISSUE_NOTE_END, $on);
+		$this->assertStringNotContainsString('Do not mention the tool or the report', $on, 'the forum links the issue, so the old "never mention it" goes');
+		$this->assertStringEndsWith('Extra', $on);
+		$this->assertStringNotContainsString(prompt::ISSUE_NOTE, prompt::system('Primer', '', [], false, $repos), 'reports off: no issue note either');
+		$this->assertSame(prompt::system('Primer', 'Extra', [], true), prompt::system('Primer', 'Extra', [], true, []), 'filing off: the 1.1 prompt, unchanged');
+	}
+
+	public function testBugCallNoteOnlyForABugCall(): void
+	{
+		$topic = ['title' => 'T', 'forum_name' => 'F'];
+		$q = ['post_id' => 1, 'author' => 'A', 'time' => 0, 'text' => '@Bug Bot it crashes'];
+		$this->assertStringNotContainsString(prompt::BUG_CALL_NOTE, prompt::user_turn($topic, [], $q));
+		$bug = prompt::user_turn($topic, [], $q, true);
+		$this->assertStringContainsString(prompt::BUG_CALL_NOTE, $bug);
+		$this->assertLessThan(strpos($bug, '<topic'), strpos($bug, prompt::BUG_CALL_NOTE), 'the note is ours, outside the members\' blocks');
+	}
 }

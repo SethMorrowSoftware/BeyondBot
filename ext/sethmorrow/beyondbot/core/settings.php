@@ -82,7 +82,8 @@ class settings
 			(string) $this->config_text->get('beyondbot_primer'),
 			(string) $this->config_text->get('beyondbot_extra'),
 			$board_tags,
-			$this->reports_enabled()
+			$this->reports_enabled(),
+			$this->issues_on() ? $this->issue_repos() : []
 		);
 	}
 
@@ -106,6 +107,100 @@ class settings
 	{
 		$m = (string) ($this->config['beyondbot_report_model'] ?? '');
 		return $m !== '' ? $m : 'claude-haiku-5-5';
+	}
+
+	/** Where the 1.2.0 migration starts the repository list. One a line, "owner/name: what belongs there"; the first is where a report goes when Claude is unsure. */
+	public const DEFAULT_ISSUE_REPOS = "SethMorrowSoftware/OpenXTalk-Beyond: OXT-Beyond itself: the IDE, the engine and script language, the dictionary and docs, standalone, Android and web builds\n"
+		. "SethMorrowSoftware/xtalk-suite: an xTalk Suite extension or app (sodiumxt, curlxt, box2dxt, box3dxt, audioxt, pdfxt, xlsxt, any other ...xt extension, Riptide, No Cloud, Hold'em)\n"
+		. "SethMorrowSoftware/beyond-experimental: something that happens only in OXT-Beyond Experimental, not in OXT-Beyond\n"
+		. "SethMorrowSoftware/BeyondBot: Beyond Bot itself, the forum's AI helper";
+
+	/**
+	 * Bug reports filed on GitHub by the bot itself (1.2.0): switched on,
+	 * a token saved and at least one repository listed. False before the
+	 * 1.2.0 migration has run.
+	 */
+	public function issues_on(): bool
+	{
+		return $this->reports_enabled()
+			&& (bool) ($this->config['beyondbot_issues_auto'] ?? false)
+			&& $this->github_token() !== ''
+			&& $this->issue_repos() !== [];
+	}
+
+	public function github_token(): string
+	{
+		return trim((string) $this->config_text->get('beyondbot_github_token'));
+	}
+
+	public function github_api(): string
+	{
+		return trim((string) ($this->config['beyondbot_github_api'] ?? ''));
+	}
+
+	/** @return string[] */
+	public function issue_labels(): array
+	{
+		return array_values(array_filter(array_map('trim', explode(',', (string) ($this->config['beyondbot_issue_labels'] ?? '')))));
+	}
+
+	/**
+	 * The repositories the bot may file in, with what each is for, in the
+	 * admin's order; the first is where a report goes when Claude names
+	 * none of them.
+	 *
+	 * @return array<string,string> owner/name => what belongs there
+	 */
+	public function issue_repos(): array
+	{
+		return self::parse_repos((string) $this->config_text->get('beyondbot_issue_repos'));
+	}
+
+	/**
+	 * "owner/name: what belongs there", one a line. Lines that are not
+	 * that shape are left out; a repository named twice keeps its first.
+	 *
+	 * @return array<string,string>
+	 */
+	public static function parse_repos(string $text): array
+	{
+		$out = [];
+		foreach (preg_split('/\R/u', $text) as $line)
+		{
+			$line = trim($line);
+			if ($line === '' || $line[0] === '#')
+			{
+				continue;
+			}
+			$parts = preg_split('/\s*[:=]\s*/u', $line, 2);
+			$repo = trim($parts[0]);
+			if (!github::valid_repo($repo) || isset($out[$repo]))
+			{
+				continue;
+			}
+			$out[$repo] = mb_substr(trim(preg_replace('/\s+/u', ' ', $parts[1] ?? '') ?? ''), 0, 300);
+		}
+		return $out;
+	}
+
+	/** Why the last GitHub filing failed, or '' (1.2.0). Shown in the status panel. */
+	public function github_error(): string
+	{
+		return (string) ($this->config['beyondbot_github_error'] ?? '');
+	}
+
+	public function set_github_error(string $message): void
+	{
+		$this->config->set('beyondbot_github_error', mb_substr($message, 0, 255));
+	}
+
+	/**
+	 * The second name members can call the bot by when they mean to
+	 * report a bug ("@Bug Bot"). Only answers while issues are filed.
+	 */
+	public function bug_name(): string
+	{
+		return trim((string) ($this->config['beyondbot_bug_name'] ?? ''));
 	}
 
 	public function domains(): array

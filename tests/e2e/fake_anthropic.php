@@ -14,6 +14,9 @@
  *   MARKER_INJECT  an answer full of things the filter must remove
  *   MARKER_BUG     a record_bug_report call, then the usual answer
  *   MARKER_BUG2    the same, with a version and no steps (an update)
+ *   MARKER_BUGEXT  a different bug, in an extension (its repository, xtalk-suite)
+ *   MARKER_BUGNEW  another different bug, no repository named
+ *   /repos/O/R/issues  GitHub's create-an-issue (see below)
  *   (report capture: only the report tool offered) a report, or "NO"
  *                  when the post says MARKER_NOTBUG
  *   (none)         a lookup of "put", then an answer that uses it
@@ -21,6 +24,28 @@
 
 $log = getenv('FAKE_LOG') ?: sys_get_temp_dir() . '/fake_anthropic.jsonl';
 $body = file_get_contents('php://input');
+
+// A stand-in for GitHub's "create an issue" too (1.2.0), logged to its
+// own file so the Claude requests keep their order. A token with
+// "refused" in it gets GitHub's 401; otherwise issues are numbered 1, 2...
+if (preg_match('#^/repos/([^/]+/[^/]+)/issues$#', $_SERVER['REQUEST_URI'] ?? '', $m))
+{
+	$gh_log = $log . '.github';
+	$headers = array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER);
+	$n = is_file($gh_log) ? count(array_filter(explode("\n", file_get_contents($gh_log)))) + 1 : 1;
+	file_put_contents($gh_log, json_encode(['repo' => $m[1], 'method' => $_SERVER['REQUEST_METHOD'], 'headers' => $headers, 'body' => json_decode($body, true)]) . "\n", FILE_APPEND);
+	header('Content-Type: application/json');
+	if (str_contains($headers['authorization'] ?? '', 'refused'))
+	{
+		http_response_code(401);
+		echo json_encode(['message' => 'Bad credentials']);
+		exit;
+	}
+	http_response_code(201);
+	echo json_encode(['number' => $n, 'html_url' => 'https://github.com/' . $m[1] . '/issues/' . $n]);
+	exit;
+}
+
 $req = json_decode($body, true) ?: [];
 $headers = function_exists('getallheaders') ? getallheaders() : [];
 file_put_contents($log, json_encode([
@@ -128,6 +153,22 @@ if ($tool_names === ['record_bug_report'])
 if (str_contains($first, 'MARKER_BUG') && !$is_tool_turn)
 {
 	$input = str_contains($first, 'MARKER_BUG2') ? $report(['version' => '0.2.9', 'steps' => '']) : $report();
+	if (str_contains($first, 'MARKER_BUGEXT'))
+	{
+		$input = $report(['title' => 'pdfxt crashes opening a PDF with @everyone in its title', 'component' => 'pdfxt', 'summary' => 'pdfxtOpen on a PDF whose title has @everyone closes the IDE; see #1.']);
+	}
+	if (str_contains($first, 'MARKER_BUGNEW'))
+	{
+		$input = $report(['title' => 'Dictionary search ignores accented letters', 'component' => 'dictionary']);
+	}
+	// While reports are filed on GitHub the tool asks for a repository.
+	foreach ($req['tools'] ?? [] as $t)
+	{
+		if (($t['name'] ?? '') === 'record_bug_report' && (isset($t['input_schema']['properties']['repository']) || isset($t['inputSchema']['properties']['repository'])))
+		{
+			$input['repository'] = str_contains($first, 'MARKER_BUGEXT') ? 'SethMorrowSoftware/xtalk-suite' : (str_contains($first, 'MARKER_BUGNEW') ? 'evil/elsewhere' : 'SethMorrowSoftware/OpenXTalk-Beyond');
+		}
+	}
 	reply([['type' => 'tool_use', 'id' => 'toolu_bug_1', 'name' => 'record_bug_report', 'input' => $input]], 'tool_use', $model);
 }
 

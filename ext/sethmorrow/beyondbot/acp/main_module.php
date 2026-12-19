@@ -127,6 +127,34 @@ class main_module
 				$errors[] = $language->lang('ACP_BEYONDBOT_BAD_REPO');
 			}
 			$new_key = trim($request->variable('beyondbot_api_key', '', true));
+			$new_token = trim($request->variable('beyondbot_github_token', '', true));
+			if ($new_token !== '' && !preg_match('/^[A-Za-z0-9_]{20,255}$/', $new_token))
+			{
+				$errors[] = $language->lang('ACP_BEYONDBOT_BAD_TOKEN');
+			}
+			$issue_repos_text = str_replace("\r\n", "\n", trim($request->variable('beyondbot_issue_repos', '', true)));
+			foreach (preg_split('/\n/', $issue_repos_text) as $line)
+			{
+				if (trim($line) !== '' && trim($line)[0] !== '#' && !settings::parse_repos($line))
+				{
+					$errors[] = $language->lang('ACP_BEYONDBOT_BAD_REPOS');
+					break;
+				}
+			}
+			$issue_labels = array_values(array_filter(array_map('trim', explode(',', $request->variable('beyondbot_issue_labels', '', true)))));
+			foreach ($issue_labels as $label)
+			{
+				if (mb_strlen($label) > 50 || preg_match('/[\r\n]/', $label))
+				{
+					$errors[] = $language->lang('ACP_BEYONDBOT_BAD_LABELS');
+					break;
+				}
+			}
+			$bug_name = trim(preg_replace('/\s+/u', ' ', $request->variable('beyondbot_bug_name', '', true)) ?? '');
+			if ($bug_name !== '' && !preg_match('/^[\p{L}\p{N}][\p{L}\p{N} _-]{1,39}$/u', $bug_name))
+			{
+				$errors[] = $language->lang('ACP_BEYONDBOT_BAD_BOT_NAME');
+			}
 
 			if ($new_key !== '' && !preg_match('/^[A-Za-z0-9_\-]{20,300}$/', $new_key))
 			{
@@ -160,6 +188,20 @@ class main_module
 				$config->set('beyondbot_report_forum_ids', implode(',', array_filter(array_unique($report_forum_ids))));
 				$config->set('beyondbot_report_model', $report_model);
 				$config->set('beyondbot_report_repo', $report_repo);
+				$config->set('beyondbot_issues_auto', $request->variable('beyondbot_issues_auto', 0) ? 1 : 0);
+				$config_text->set('beyondbot_issue_repos', $issue_repos_text);
+				$config->set('beyondbot_issue_labels', implode(', ', $issue_labels));
+				$config->set('beyondbot_bug_name', $bug_name);
+				if ($new_token !== '')
+				{
+					$config_text->set('beyondbot_github_token', $new_token);
+					// A new token is the usual fix for a refused one.
+					$config->set('beyondbot_github_error', '');
+				}
+				if ($request->variable('beyondbot_remove_github_token', 0))
+				{
+					$config_text->set('beyondbot_github_token', '');
+				}
 				if ($new_key !== '')
 				{
 					$config_text->set('beyondbot_api_key', $new_key);
@@ -180,6 +222,7 @@ class main_module
 		}
 
 		$key = trim((string) $config_text->get('beyondbot_api_key'));
+		$token = trim((string) $config_text->get('beyondbot_github_token'));
 		$forum_ids = settings::id_list((string) $config['beyondbot_forum_ids']);
 		$group_ids = settings::id_list((string) $config['beyondbot_group_ids']);
 
@@ -222,6 +265,14 @@ class main_module
 			'BEYONDBOT_REPORTS_ENABLED' => (bool) $config['beyondbot_reports_enabled'],
 			'BEYONDBOT_REPORTS_DAILY' => (int) $config['beyondbot_reports_daily'],
 			'BEYONDBOT_REPORT_REPO' => (string) $config['beyondbot_report_repo'],
+			'BEYONDBOT_ISSUES_AUTO' => (bool) $config['beyondbot_issues_auto'],
+			'BEYONDBOT_ISSUES_READY' => $c->get('sethmorrow.beyondbot.settings')->issues_on(),
+			'BEYONDBOT_TOKEN_SET' => $token !== '',
+			'BEYONDBOT_TOKEN_HINT' => $token !== '' ? '...' . substr($token, -4) : '',
+			'BEYONDBOT_ISSUE_REPOS' => (string) $config_text->get('beyondbot_issue_repos'),
+			'BEYONDBOT_ISSUE_LABELS' => (string) $config['beyondbot_issue_labels'],
+			'BEYONDBOT_BUG_NAME' => (string) $config['beyondbot_bug_name'],
+			'STATUS_GITHUB_ERROR' => (string) $config['beyondbot_github_error'],
 			'S_EFFORT_OPTIONS' => $efforts,
 			'BEYONDBOT_CUSTOM_MODEL' => $config['beyondbot_custom_model'],
 			'BEYONDBOT_CUSTOM_PRICE_IN' => $config['beyondbot_custom_price_in'],
@@ -376,6 +427,8 @@ class main_module
 				'DUP_OF' => (int) $r['dup_of'],
 				'U_POST' => $post_id ? append_sid("{$phpbb_root_path}viewtopic.$phpEx", 'p=' . $post_id) . '#p' . $post_id : '',
 				'U_GITHUB' => $repo !== '' ? reports::github_url($repo, $r, $public) : '',
+				'U_ISSUE' => (string) ($r['issue_url'] ?? ''),
+				'ISSUE_REPO' => (string) ($r['issue_repo'] ?? ''),
 			]);
 			foreach (reports::STATUSES as $s)
 			{

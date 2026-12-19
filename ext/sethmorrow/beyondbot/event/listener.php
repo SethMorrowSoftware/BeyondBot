@@ -14,7 +14,8 @@ use sethmorrow\beyondbot\core\store;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
 /**
- * Notices "@Beyond Bot" in a new or edited post and queues it, and (with
+ * Notices "@Beyond Bot" (or "@Bug Bot", while reports are filed on
+ * GitHub) in a new or edited post and queues it, and (with
  * bug reports on) queues each new topic in a report-capture forum.
  *
  * Cheap on purpose: no network, no Claude, one SELECT and at most one
@@ -73,11 +74,27 @@ class listener implements EventSubscriberInterface
 			return;
 		}
 		// A mention gets an answer (which can also save a report), so it
-		// wins; the post's queue row is unique either way.
-		if ($answers_here && mention::mentions(mention::own_words($this->utils, $xml), $this->settings->bot_name()))
+		// wins; the post's queue row is unique either way. While reports
+		// are filed on GitHub, the bot also answers to its bug-report name
+		// ("@Bug Bot"), and that answer leans to recording a report.
+		if ($answers_here)
 		{
-			$this->store->enqueue((int) $data['post_id'], (int) $data['topic_id'], $forum_id, $poster, time());
-			return;
+			$words = mention::own_words($this->utils, $xml);
+			$kind = null;
+			if (mention::mentions($words, $this->settings->bot_name()))
+			{
+				$kind = store::KIND_ANSWER;
+			}
+			// issues_on() reads the token: only asked once the name is there.
+			if ($this->settings->bug_name() !== '' && mention::mentions($words, $this->settings->bug_name()) && $this->settings->issues_on())
+			{
+				$kind = store::KIND_BUG;
+			}
+			if ($kind !== null)
+			{
+				$this->store->enqueue((int) $data['post_id'], (int) $data['topic_id'], $forum_id, $poster, time(), $kind);
+				return;
+			}
 		}
 		if ($capture_here)
 		{

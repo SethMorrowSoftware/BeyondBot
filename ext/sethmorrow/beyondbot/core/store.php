@@ -41,6 +41,8 @@ class store
 	/** Queue kinds: an answer to a mention, or a bug report read from a new topic. */
 	public const KIND_ANSWER = '';
 	public const KIND_REPORT = 'report';
+	/** A mention of the bot's bug-report name ("@Bug Bot", 1.2.0): an answer that means to report a bug. */
+	public const KIND_BUG = 'bug';
 
 	/** Queue a post once; a second call for the same post (an edit) does nothing. */
 	public function enqueue(int $post_id, int $topic_id, int $forum_id, int $user_id, int $now, string $kind = self::KIND_ANSWER): bool

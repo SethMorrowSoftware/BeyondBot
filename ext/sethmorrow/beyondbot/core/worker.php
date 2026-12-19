@@ -32,11 +32,17 @@ class worker
 	/** @var callable(): int */
 	protected $clock;
 	protected ?reports $reports;
+	/** @var callable(string $token, string $api): github */
+	protected $github_factory;
+	/** The GitHub issue the current answer's report went to: url and kind (new, known, tracked), or null. */
+	protected ?array $issue = null;
 
 	public function __construct(settings $settings, store $store, forum $forum, knowledge $knowledge,
-		\phpbb\language\language $language, ?\phpbb\log\log_interface $log, callable $gateway_factory, ?callable $clock = null, ?reports $reports = null)
+		\phpbb\language\language $language, ?\phpbb\log\log_interface $log, callable $gateway_factory, ?callable $clock = null, ?reports $reports = null,
+		?callable $github_factory = null)
 	{
 		$this->reports = $reports;
+		$this->github_factory = $github_factory ?? static fn (string $token, string $api): github => new github($token, $api);
 		$this->settings = $settings;
 		$this->store = $store;
 		$this->forum = $forum;
@@ -152,6 +158,8 @@ class worker
 		$job_id = (int) $job['job_id'];
 		$started = microtime(true);
 		$board_tags = $this->forum->board_tags();
+		$this->issue = null;
+		$file = $this->reports !== null && $this->settings->issues_on();
 		$responder = new responder(
 			($this->gateway_factory)($this->settings->api_key(), (string) $this->settings->get('api_base')),
 			$this->knowledge,
@@ -160,13 +168,15 @@ class worker
 				'effort' => (string) ($this->settings->get('effort') ?: 'medium'),
 				'max_tokens' => max(1024, (int) $this->settings->get('max_tokens')),
 				'system' => $this->settings->system_prompt($board_tags),
-				'reporter' => $this->reporter($q, 'mention'),
+				'reporter' => $this->reporter($q, 'mention', $file),
+				'repos' => $file ? $this->settings->issue_repos() : [],
 			]
 		);
 		$user_turn = prompt::user_turn(
 			['title' => $q['topic_title'], 'forum_name' => $q['forum_name']],
 			$this->forum->context((int) $q['topic_id'], (int) $q['topic_first_post_id'], (int) $q['post_id']),
-			['post_id' => (int) $q['post_id'], 'author' => $q['username'], 'time' => (int) $q['post_time'], 'text' => $q['text']]
+			['post_id' => (int) $q['post_id'], 'author' => $q['username'], 'time' => (int) $q['post_time'], 'text' => $q['text']],
+			$file && ($job['kind'] ?? '') === store::KIND_BUG
 		);
 
 		try
@@ -196,30 +206,30 @@ class worker
 			try
 			{
 				$reply_id = $this->forum->post_reply($this->settings->bot_user_id(), $q,
-					$this->quote($q) . $this->language->lang('BEYONDBOT_NO_ANSWER'));
+					$this->quote($q) . $this->language->lang('BEYONDBOT_NO_ANSWER') . $this->issue_line());
 			}
 			catch (\Throwable $e)
 			{
 				$reply_id = 0;
 			}
 			$this->store->update_job($job_id, ['status' => store::SKIPPED, 'reason' => 'empty answer', 'reply_post_id' => $reply_id]);
-			$this->store->log($log + ['outcome' => 'empty', 'reply_post_id' => $reply_id, 'detail' => self::ending($r) . '; nothing to post after filtering; ' . ($reply_id ? 'a short note was posted' : 'the note could not be posted')]);
+			$this->store->log($log + ['outcome' => 'empty', 'reply_post_id' => $reply_id, 'detail' => self::ending($r) . '; nothing to post after filtering; ' . ($reply_id ? 'a short note was posted' : 'the note could not be posted') . $this->issue_detail()]);
 			return 'skipped';
 		}
 
 		try
 		{
 			$reply_id = $this->forum->post_reply($this->settings->bot_user_id(), $q,
-				$this->quote($q) . $text . "\n\n" . $this->language->lang('BEYONDBOT_FOOTER'));
+				$this->quote($q) . $text . $this->issue_line() . "\n\n" . $this->language->lang('BEYONDBOT_FOOTER'));
 		}
 		catch (\Throwable $e)
 		{
 			$this->store->update_job($job_id, ['status' => store::FAILED, 'reason' => 'posting failed']);
-			$this->store->log($log + ['outcome' => 'failed', 'detail' => 'posting failed: ' . $e->getMessage()]);
+			$this->store->log($log + ['outcome' => 'failed', 'detail' => 'posting failed: ' . $e->getMessage() . $this->issue_detail()]);
 			return 'failed';
 		}
 		$this->store->update_job($job_id, ['status' => store::DONE, 'reason' => '', 'reply_post_id' => $reply_id]);
-		$this->store->log($log + ['outcome' => store::ANSWERED, 'reply_post_id' => $reply_id, 'detail' => self::ending($r)]);
+		$this->store->log($log + ['outcome' => store::ANSWERED, 'reply_post_id' => $reply_id, 'detail' => self::ending($r) . $this->issue_detail()]);
 		return 'answered';
 	}
 
@@ -227,13 +237,13 @@ class worker
 	 * The callable that saves a report for this question's topic, or null
 	 * when reports are off (then Claude never sees the tool).
 	 */
-	protected function reporter(array $q, string $source): ?callable
+	protected function reporter(array $q, string $source, bool $file = false): ?callable
 	{
 		if (!$this->reports || !$this->settings->reports_enabled())
 		{
 			return null;
 		}
-		return function (array $input) use ($q, $source): string {
+		return function (array $input) use ($q, $source, $file): string {
 			$fields = reports::clean($input);
 			if ($fields === null)
 			{
@@ -250,10 +260,95 @@ class worker
 			{
 				return 'Not saved: ' . $r['error'] . '. Answer the member as usual.';
 			}
-			return ($r['updated'] ? 'Updated report #' : 'Saved as report #') . $r['id']
-				. ($r['dup_of'] ? ' (it may repeat report #' . $r['dup_of'] . ')' : '')
-				. '. The maintainers will see it. Now answer the member as usual, without mentioning the report.';
+			$said = ($r['updated'] ? 'Updated report #' : 'Saved as report #') . $r['id']
+				. ($r['dup_of'] ? ' (it may repeat report #' . $r['dup_of'] . ')' : '');
+			if (!$file)
+			{
+				return $said . '. The maintainers will see it. Now answer the member as usual, without mentioning the report.';
+			}
+			$this->issue = $this->file_issue((int) $r['id'], (int) $r['dup_of'], $input['repository'] ?? null, $q);
+			if ($this->issue === null)
+			{
+				return $said . '. It could not be filed on GitHub just now; the maintainers will still see it. Now answer the member as usual, without mentioning GitHub or an issue.';
+			}
+			return $said . ($this->issue['kind'] === 'new' ? ' and filed on GitHub' : ', which is already on GitHub')
+				. '. The forum adds the issue\'s link under your answer. Now answer the member as usual, without writing a link to the issue.';
 		};
+	}
+
+	/**
+	 * Put a saved report on GitHub, once. A report already filed (a later
+	 * post in its topic) keeps its issue; a report like one already filed
+	 * points at that issue rather than opening a second; otherwise an
+	 * issue is opened in the repository Claude picked from the admin's
+	 * list. A failure leaves the report saved for the admin, logs why,
+	 * and never stops the answer.
+	 *
+	 * @return array{url:string,kind:string}|null
+	 */
+	protected function file_issue(int $report_id, int $dup_of, $named_repo, array $q): ?array
+	{
+		$report = $this->reports->get($report_id);
+		if (!$report)
+		{
+			return null;
+		}
+		if ((string) ($report['issue_url'] ?? '') !== '')
+		{
+			return ['url' => (string) $report['issue_url'], 'kind' => 'tracked'];
+		}
+		if (in_array((string) $report['status'], ['not_a_bug', 'done', 'duplicate'], true))
+		{
+			// An admin already decided about this topic's report: a later post does not override them.
+			return null;
+		}
+		$now = $this->now();
+		$earlier = $dup_of ? $this->reports->get($dup_of) : null;
+		if ($earlier && (string) ($earlier['issue_url'] ?? '') !== '')
+		{
+			$this->reports->set_issue($report_id, (string) $earlier['issue_repo'], (string) $earlier['issue_url'], $now, true);
+			return ['url' => (string) $earlier['issue_url'], 'kind' => 'known'];
+		}
+		$repo = reports::pick_repo($this->settings->issue_repos(), $named_repo);
+		try
+		{
+			$issue = ($this->github_factory)($this->settings->github_token(), $this->settings->github_api())
+				->create_issue($repo, (string) $report['title'], reports::issue_body($report, $this->forum->post_url((int) $q['post_id']), 4000), $this->settings->issue_labels());
+		}
+		catch (\Throwable $e)
+		{
+			$message = 'filing report #' . $report_id . ' in ' . $repo . ': ' . $e->getMessage();
+			if ($this->settings->github_error() !== $message)
+			{
+				$this->log?->add('critical', $this->settings->bot_user_id(), '127.0.0.1', 'LOG_BEYONDBOT_GITHUB_ERROR', false, [$message]);
+			}
+			$this->settings->set_github_error($message);
+			return null;
+		}
+		$this->reports->set_issue($report_id, $repo, $issue['url'], $now);
+		if ($this->settings->github_error() !== '')
+		{
+			$this->settings->set_github_error('');
+		}
+		return ['url' => $issue['url'], 'kind' => 'new'];
+	}
+
+	/** The line under an answer that links the GitHub issue its report went to, or nothing. */
+	protected function issue_line(): string
+	{
+		if ($this->issue === null)
+		{
+			return '';
+		}
+		$key = ['new' => 'BEYONDBOT_ISSUE_FILED', 'known' => 'BEYONDBOT_ISSUE_KNOWN', 'tracked' => 'BEYONDBOT_ISSUE_TRACKED'][$this->issue['kind']];
+		// "OpenXTalk-Beyond #12" reads better than a long address phpBB would shorten with "...".
+		$label = preg_match('#^https://github\.com/[^/]+/([^/]+)/issues/(\d+)$#', $this->issue['url'], $m) ? $m[1] . ' #' . $m[2] : $this->issue['url'];
+		return "\n\n" . $this->language->lang($key, '[url=' . $this->issue['url'] . ']' . $label . '[/url]');
+	}
+
+	protected function issue_detail(): string
+	{
+		return $this->issue === null ? '' : '; issue ' . $this->issue['kind'] . ' ' . $this->issue['url'];
 	}
 
 	/**

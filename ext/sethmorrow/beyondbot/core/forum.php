@@ -153,6 +153,12 @@ class forum
 	}
 
 	/** Whether any visible post came after this one in its topic. */
+	/** The public address of a post, for a GitHub issue to link back to. */
+	public function post_url(int $post_id): string
+	{
+		return generate_board_url() . '/viewtopic.' . $this->php_ext . '?p=' . $post_id . '#p' . $post_id;
+	}
+
 	public function has_later_posts(int $topic_id, int $post_id): bool
 	{
 		$result = $this->db->sql_query_limit('SELECT post_id FROM ' . POSTS_TABLE . '
