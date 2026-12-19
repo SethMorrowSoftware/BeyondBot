@@ -370,6 +370,20 @@ class reports
 	}
 
 	/**
+	 * A board address without the default port (1.2.1). A board whose
+	 * server settings name port 80 or 443 gets it in generate_board_url(),
+	 * and openxtalk.org's first filed issue linked back to
+	 * "http://openxtalk.org:80/forum/...". The port is dropped only where
+	 * it is the scheme's own, so the address still goes where it went.
+	 * Not used for issue_mark(): that hashes the board address as it was,
+	 * so a retry still finds an issue an earlier try opened.
+	 */
+	public static function tidy_url(string $url): string
+	{
+		return (string) preg_replace(['#^(http://[^/:?\#]+):80(?=[/?\#]|$)#i', '#^(https://[^/:?\#]+):443(?=[/?\#]|$)#i'], '$1', $url);
+	}
+
+	/**
 	 * The mark put in an issue's body that says which board and report it
 	 * came from, so a retry can find an issue an earlier try opened.
 	 */
