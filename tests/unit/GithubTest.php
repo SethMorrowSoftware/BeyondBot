@@ -1,6 +1,7 @@
 <?php
 use PHPUnit\Framework\TestCase;
 use sethmorrow\beyondbot\core\github;
+use sethmorrow\beyondbot\core\github_failure;
 use sethmorrow\beyondbot\core\reports;
 use sethmorrow\beyondbot\core\settings;
 
@@ -139,6 +140,102 @@ final class GithubTest extends TestCase
 		$this->assertSame([], $seen);
 		(new github('t', 'http://127.0.0.1:8765', self::transport($seen, 201, ['number' => 1, 'html_url' => 'https://github.com/o/r/issues/1'])))->create_issue('o/r', 'T', 'B');
 		$this->assertCount(1, $seen, 'the end-to-end test\'s stand-in on this machine is allowed');
+	}
+
+	public function testFindIssueByItsMark(): void
+	{
+		$seen = [];
+		$list = [
+			['number' => 9, 'html_url' => 'https://github.com/o/r/pull/9', 'pull_request' => [], 'body' => '<!-- beyondbot-report:abc:7 -->'],
+			['number' => 8, 'html_url' => 'https://github.com/o/r/issues/8', 'body' => 'see <!-- beyondbot-report:abc:77 -->'],
+			['number' => 6, 'html_url' => 'https://github.com/o/r/issues/6', 'body' => "text\n\n<!-- beyondbot-report:abc:7 -->"],
+		];
+		$g = new github('t', 'https://api.example', self::transport($seen, 200, $list));
+		$this->assertSame(['number' => 6, 'url' => 'https://github.com/o/r/issues/6'], $g->find_issue('o/r', '<!-- beyondbot-report:abc:7 -->', 1700000000));
+		$this->assertSame('GET', $seen[0]['method']);
+		$this->assertStringStartsWith('https://api.example/repos/o/r/issues?state=all&sort=created&direction=desc&per_page=100&since=2023-11-14T22:13:20Z', $seen[0]['url']);
+		$this->assertNull($g->find_issue('o/r', '<!-- beyondbot-report:abc:5 -->'));
+		$this->assertNull($g->find_issue('o/r', ''), 'no mark, no answer');
+
+		$other = new github('t', '', self::transport($seen, 200, [['number' => 1, 'html_url' => 'https://github.com/x/y/issues/1', 'body' => 'm']]));
+		$this->assertNull($other->find_issue('o/r', 'm'), 'an issue in another repository is never taken');
+		try
+		{
+			(new github('t', '', self::transport($seen, 401, ['message' => 'Bad credentials'])))->find_issue('o/r', 'm');
+			$this->fail('no exception');
+		}
+		catch (github_failure $e)
+		{
+			$this->assertSame(401, $e->status);
+			$this->assertFalse($e->unsure());
+		}
+	}
+
+	public function testAFailureSaysWhetherTheIssueMayExist(): void
+	{
+		foreach ([[0, true], [500, true], [504, true], [401, false], [403, false], [404, false], [422, false]] as [$status, $unsure])
+		{
+			$seen = [];
+			try
+			{
+				(new github('t', '', self::transport($seen, $status, ['message' => 'x'])))->create_issue('o/r', 'T', 'B');
+				$this->fail('no exception');
+			}
+			catch (github_failure $e)
+			{
+				$this->assertSame($unsure, $e->unsure(), 'HTTP ' . $status);
+			}
+		}
+		$seen = [];
+		try
+		{
+			(new github('t', '', self::transport($seen, 201, ['number' => 1, 'html_url' => 'https://evil.example/1'])))->create_issue('o/r', 'T', 'B');
+		}
+		catch (github_failure $e)
+		{
+			$this->assertTrue($e->unsure(), 'made, but with an address that cannot be posted');
+		}
+		try
+		{
+			(new github('', '', self::transport($seen, 201, [])))->create_issue('o/r', 'T', 'B');
+		}
+		catch (github_failure $e)
+		{
+			$this->assertFalse($e->unsure(), 'nothing was sent');
+		}
+	}
+
+	public function testRetrySchedule(): void
+	{
+		$now = 1000000;
+		$row = fn (int $tries, int $at) => ['issue_tries' => $tries, 'issue_try_time' => $at];
+		$this->assertTrue(reports::retry_is_due($row(0, 0), $now), 'tries given back after a new token: due at once');
+		$this->assertFalse(reports::retry_is_due($row(1, $now - 599), $now));
+		$this->assertTrue(reports::retry_is_due($row(1, $now - 600), $now));
+		$this->assertFalse(reports::retry_is_due($row(4, $now - 86399), $now));
+		$this->assertTrue(reports::retry_is_due($row(4, $now - 86400), $now));
+		$this->assertFalse(reports::retry_is_due($row(reports::MAX_TRIES, 0), $now), 'it stops');
+	}
+
+	public function testFollowable(): void
+	{
+		$now = 10000000;
+		$r = ['status' => 'filed', 'issue_url' => 'https://github.com/o/r/issues/1', 'followups' => 0, 'created' => $now - 86400];
+		$this->assertTrue(reports::followable($r, $now));
+		$this->assertFalse(reports::followable(['status' => 'duplicate'] + $r, $now), 'a duplicate points at someone else\'s issue');
+		$this->assertFalse(reports::followable(['status' => 'done'] + $r, $now), 'an admin closed it');
+		$this->assertFalse(reports::followable(['issue_url' => ''] + $r, $now));
+		$this->assertFalse(reports::followable(['followups' => reports::MAX_FOLLOWUPS] + $r, $now), 'a cap on Claude calls per report');
+		$this->assertFalse(reports::followable(['created' => $now - 31 * 86400] + $r, $now), 'old reports are left alone');
+	}
+
+	public function testIssueMark(): void
+	{
+		$a = reports::issue_mark('https://forum.example/', 12);
+		$this->assertSame($a, reports::issue_mark('https://forum.example', 12), 'a trailing slash does not matter');
+		$this->assertMatchesRegularExpression('/^<!-- beyondbot-report:[0-9a-f]{12}:12 -->$/', $a);
+		$this->assertNotSame($a, reports::issue_mark('https://other.example', 12), 'boards do not share marks');
+		$this->assertStringNotContainsString(reports::issue_mark('https://forum.example', 1), reports::issue_mark('https://forum.example', 12) . reports::issue_mark('https://forum.example', 123), 'report 1 is never found in 12 or 123');
 	}
 
 	public function testIssueRef(): void

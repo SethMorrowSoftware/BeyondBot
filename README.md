@@ -130,7 +130,10 @@ From then on, a bug told to `@Beyond Bot` or `@Bug Bot` is saved as
 before and opened as an issue, and the answer ends with "I have logged
 this bug on GitHub, where you can follow it: <link>". A later post in
 the same topic links the same issue, and what it adds to that bug (the
-steps, a version) goes on the issue as a comment. A bug whose title is
+steps, a version) goes on the issue as a comment. The member does not
+have to call the bot again for that: a reply of theirs in the topic is
+read (by the report model, up to five replies within 30 days) and only
+what it adds is put on the issue; nothing is posted in the forum. A bug whose title is
 the same as one already filed in the same repository links that issue
 instead of opening another; one whose title is only like it gets its
 own issue that names the other, because two titles alike are often two
@@ -145,7 +148,14 @@ forums ticked under **Also read every new topic in** are not filed:
 nobody asked, and there is nobody to give the link to. The daily report
 limit covers issues too. If GitHub refuses (an expired token, say), the
 member still gets an answer, the report stays on the Bug reports page,
-and the status panel and the board's error log say why.
+and the status panel and the board's error log say why (once, however
+many reports it holds up). The report is then tried again by itself,
+waiting longer each time (ten minutes, an hour, six hours, a day), for
+up to a week, and at once after you save a new token; when it goes
+through, the bot posts the link in the topic. If GitHub answers too
+late to tell whether it made the issue, the next try first looks for
+it (each issue carries a hidden mark naming the board and the report),
+so a bug is never filed twice.
 
 If the API refuses the key (revoked, expired, out of credit), the bot
 pauses, and the status panel and the board's error log say why. Nothing is

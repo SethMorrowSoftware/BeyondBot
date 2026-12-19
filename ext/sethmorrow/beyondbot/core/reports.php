@@ -239,9 +239,143 @@ class reports
 		$this->db->sql_query('UPDATE ' . $this->table . ' SET ' . $this->db->sql_build_array('UPDATE', [
 			'issue_repo' => mb_substr($repo, 0, 100),
 			'issue_url' => mb_substr($url, 0, 255),
+			'issue_state' => '',
 			'status' => $duplicate ? 'duplicate' : 'filed',
 			'updated' => $now,
 		]) . ' WHERE report_id = ' . $id);
+	}
+
+	/** Most tries at filing one report, and the wait before each next one (after try n, WAITS[n]). */
+	public const MAX_TRIES = 5;
+	public const WAITS = [1 => 600, 2 => 3600, 3 => 6 * 3600, 4 => 24 * 3600];
+	/** How long after it was saved a report is still filed by a retry, or followed by later posts. */
+	public const RETRY_DAYS = 7;
+	public const FOLLOW_DAYS = 30;
+	/** Most later posts added to one issue without the bot being called. */
+	public const MAX_FOLLOWUPS = 5;
+
+	/**
+	 * Note that a report is about to be sent to $repo (1.2.0): if no
+	 * clear answer comes back, the next try looks there for it first.
+	 */
+	public function mark_attempt(int $id, string $repo, int $now): void
+	{
+		$this->db->sql_query('UPDATE ' . $this->table . ' SET ' . $this->db->sql_build_array('UPDATE', [
+			'issue_repo' => mb_substr($repo, 0, 100),
+			'issue_state' => 'pending',
+			'issue_try_time' => $now,
+		]) . ', issue_tries = issue_tries + 1 WHERE report_id = ' . $id);
+	}
+
+	/** A try ended without an issue: 'pending' when it may have made one, else 'failed'. */
+	public function mark_failed(int $id, bool $unsure): void
+	{
+		$this->db->sql_query('UPDATE ' . $this->table . " SET issue_state = '" . ($unsure ? 'pending' : 'failed') . "' WHERE report_id = " . $id);
+	}
+
+	/** A report that will not be filed after all (its post is gone, its forum went private): no more tries. */
+	public function give_up(int $id): void
+	{
+		$this->db->sql_query('UPDATE ' . $this->table . " SET issue_state = '' WHERE report_id = " . $id);
+	}
+
+	/**
+	 * Reports told to the bot whose filing failed and whose next try is due.
+	 *
+	 * @return list<array>
+	 */
+	public function retry_due(int $now, int $limit): array
+	{
+		$result = $this->db->sql_query_limit('SELECT * FROM ' . $this->table . "
+			WHERE issue_url = '' AND " . $this->db->sql_in_set('issue_state', ['pending', 'failed']) . "
+				AND status = 'new' AND source = 'mention'
+				AND issue_tries < " . self::MAX_TRIES . '
+				AND created >= ' . ($now - self::RETRY_DAYS * 86400) . '
+			ORDER BY issue_try_time ASC', 50);
+		$out = [];
+		while (($row = $this->db->sql_fetchrow($result)) && count($out) < $limit)
+		{
+			if (self::retry_is_due($row, $now))
+			{
+				$out[] = $row;
+			}
+		}
+		$this->db->sql_freeresult($result);
+		return $out;
+	}
+
+	/** When the next failed filing is due, or 0 when none is waiting. */
+	public function next_retry(int $now): int
+	{
+		$result = $this->db->sql_query_limit('SELECT issue_tries, issue_try_time FROM ' . $this->table . "
+			WHERE issue_url = '' AND " . $this->db->sql_in_set('issue_state', ['pending', 'failed']) . "
+				AND status = 'new' AND source = 'mention'
+				AND issue_tries < " . self::MAX_TRIES . '
+				AND created >= ' . ($now - self::RETRY_DAYS * 86400), 200);
+		$next = 0;
+		while ($row = $this->db->sql_fetchrow($result))
+		{
+			// At least 1: 0 means nothing is waiting.
+			$at = max(1, (int) $row['issue_try_time'] + (self::WAITS[(int) $row['issue_tries']] ?? 0));
+			$next = $next === 0 ? $at : min($next, $at);
+		}
+		$this->db->sql_freeresult($result);
+		return $next;
+	}
+
+	/**
+	 * After the admin saves a new token (the usual fix for a refused one),
+	 * reports it refused get their tries back and are due at once.
+	 */
+	public function retry_refused_now(int $now): void
+	{
+		$this->db->sql_query('UPDATE ' . $this->table . " SET issue_tries = 0, issue_try_time = 0
+			WHERE issue_url = '' AND issue_state = 'failed' AND status = 'new' AND source = 'mention'
+				AND created >= " . ($now - self::RETRY_DAYS * 86400));
+	}
+
+	public static function retry_is_due(array $row, int $now): bool
+	{
+		$tries = (int) $row['issue_tries'];
+		return $tries < self::MAX_TRIES && $now >= (int) $row['issue_try_time'] + (self::WAITS[$tries] ?? 0);
+	}
+
+	/**
+	 * The report a new post by $user_id in $topic_id adds to, without the
+	 * bot being called: one the bot filed on GitHub for that member, still
+	 * open, not too old, and not followed too often. Null otherwise. One
+	 * indexed SELECT, so it is cheap enough for every reply.
+	 */
+	public function followup_target(int $topic_id, int $user_id, int $now): ?array
+	{
+		$row = $this->for_topic($topic_id);
+		if (!$row || (int) $row['user_id'] !== $user_id || $user_id <= 1)
+		{
+			return null;
+		}
+		return self::followable($row, $now) ? $row : null;
+	}
+
+	public static function followable(array $row, int $now): bool
+	{
+		return (string) $row['status'] === 'filed'
+			&& (string) ($row['issue_url'] ?? '') !== ''
+			&& (int) ($row['followups'] ?? 0) < self::MAX_FOLLOWUPS
+			&& (int) $row['created'] >= $now - self::FOLLOW_DAYS * 86400;
+	}
+
+	public function add_followup(int $id): void
+	{
+		$this->db->sql_query('UPDATE ' . $this->table . ' SET followups = followups + 1 WHERE report_id = ' . $id);
+	}
+
+	/**
+	 * The mark put in an issue's body that says which board and report it
+	 * came from, so a retry can find an issue an earlier try opened.
+	 */
+	public static function issue_mark(string $board_url, int $id): string
+	{
+		return '<!-- beyondbot-report:' . substr(sha1(rtrim($board_url, '/')), 0, 12) . ':' . $id . ' -->';
 	}
 
 	/**

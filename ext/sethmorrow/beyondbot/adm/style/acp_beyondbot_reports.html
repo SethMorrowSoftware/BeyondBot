@@ -20,6 +20,7 @@
 			&middot; {{ lang('ACP_BEYONDBOT_REPORT_SOURCE_' ~ r.SOURCE|upper) }}
 			{% if r.U_POST %} &middot; <a href="{{ r.U_POST }}">{{ lang('ACP_BEYONDBOT_REPORT_POST') }}</a>{% endif %}
 			{% if r.U_ISSUE %} &middot; <a href="{{ r.U_ISSUE|e }}" target="_blank" rel="noopener noreferrer">{{ r.ISSUE_REPO|e }}</a>{% endif %}
+			{% if r.ISSUE_STATE %} &middot; <span class="error">{{ lang('ACP_BEYONDBOT_REPORT_NOT_FILED', r.ISSUE_TRIES) }}</span>{% endif %}
 			{% if r.DUP_OF %}<br><strong>{{ lang('ACP_BEYONDBOT_REPORT_DUP', r.DUP_OF) }}</strong>{% endif %}</dd>
 	</dl>
 	{% if r.COMPONENT or r.PLATFORM or r.VERSION %}

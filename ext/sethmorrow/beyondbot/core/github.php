@@ -46,7 +46,7 @@ class github
 	 *
 	 * @param string[] $labels
 	 * @return array{number:int,url:string}
-	 * @throws \RuntimeException with a short reason the admin can read
+	 * @throws github_failure with a short reason the admin can read
 	 */
 	public function create_issue(string $repo, string $title, string $body, array $labels = [], string $own_note = ''): array
 	{
@@ -73,30 +73,69 @@ class github
 			// Only ever a link to an issue page on GitHub: it is posted on the forum.
 			if (!preg_match('#^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/\d+$#', $url))
 			{
-				throw new \RuntimeException('GitHub answered with an unexpected issue address');
+				throw new github_failure('GitHub answered with an unexpected issue address', $status);
 			}
 			return ['number' => (int) $data['number'], 'url' => $url];
 		}
-		throw new \RuntimeException(self::reason($status, is_array($data) ? (string) ($data['message'] ?? '') : ''));
+		throw new github_failure(self::reason($status, is_array($data) ? (string) ($data['message'] ?? '') : ''), $status);
+	}
+
+	/**
+	 * The issue an earlier try opened, found by the mark the bot put in its
+	 * body, among the repository's newest issues; null when there is none.
+	 * Only issues changed since $since (a time just before the first try)
+	 * are read. Asked before a second try, when the first got no clear answer (a
+	 * timeout can come after GitHub made the issue), so a retry never
+	 * opens the same bug twice.
+	 *
+	 * @return array{number:int,url:string}|null
+	 * @throws github_failure when GitHub cannot be asked (then nothing is sent)
+	 */
+	public function find_issue(string $repo, string $mark, int $since = 0): ?array
+	{
+		$this->check($repo);
+		if ($mark === '')
+		{
+			return null;
+		}
+		[$status, $data] = $this->send('/repos/' . $repo . '/issues?state=all&sort=created&direction=desc&per_page=100'
+			. ($since > 0 ? '&since=' . gmdate('Y-m-d\\TH:i:s\\Z', $since) : ''), null);
+		if ($status !== 200 || !is_array($data))
+		{
+			throw new github_failure(self::reason($status, is_array($data) ? (string) ($data['message'] ?? '') : ''), $status);
+		}
+		foreach ($data as $issue)
+		{
+			if (!is_array($issue) || isset($issue['pull_request']) || !str_contains((string) ($issue['body'] ?? ''), $mark))
+			{
+				continue;
+			}
+			$url = (string) ($issue['html_url'] ?? '');
+			if (self::issue_ref($url) && strcasecmp(self::issue_ref($url)['repo'], $repo) === 0)
+			{
+				return ['number' => (int) ($issue['number'] ?? 0), 'url' => $url];
+			}
+		}
+		return null;
 	}
 
 	/**
 	 * Add a comment to an issue the bot filed: what a later post in the
 	 * topic added to the report (1.2.0). Defused like an issue.
 	 *
-	 * @throws \RuntimeException with a short reason the admin can read
+	 * @throws github_failure with a short reason the admin can read
 	 */
 	public function add_comment(string $repo, int $number, string $body): void
 	{
 		$this->check($repo);
 		if ($number < 1)
 		{
-			throw new \RuntimeException('not an issue number');
+			throw new github_failure('not an issue number');
 		}
 		[$status, $data] = $this->send('/repos/' . $repo . '/issues/' . $number . '/comments', ['body' => self::defuse($body)]);
 		if ($status !== 201)
 		{
-			throw new \RuntimeException(self::reason($status, is_array($data) ? (string) ($data['message'] ?? '') : ''));
+			throw new github_failure(self::reason($status, is_array($data) ? (string) ($data['message'] ?? '') : ''), $status);
 		}
 	}
 
@@ -105,31 +144,39 @@ class github
 	{
 		if ($this->token === '')
 		{
-			throw new \RuntimeException('no GitHub token saved');
+			throw new github_failure('no GitHub token saved');
 		}
 		if (!self::valid_repo($repo))
 		{
-			throw new \RuntimeException('not a repository name: ' . $repo);
+			throw new github_failure('not a repository name: ' . $repo);
 		}
 		// The API address is not in the ACP, but a token is never sent over
 		// plain HTTP except to this machine (the end-to-end test's stand-in).
 		if (!str_starts_with($this->api, 'https://') && !preg_match('#^http://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(/|$)#', $this->api))
 		{
-			throw new \RuntimeException('the GitHub API address must start with https://');
+			throw new github_failure('the GitHub API address must start with https://');
 		}
 	}
 
-	/** @return array{0:int,1:mixed} the HTTP status and the decoded answer */
-	protected function send(string $path, array $payload): array
+	/**
+	 * One request: a POST of $payload, or a GET when it is null.
+	 *
+	 * @return array{0:int,1:mixed} the HTTP status and the decoded answer
+	 */
+	protected function send(string $path, ?array $payload): array
 	{
-		$json = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-		$r = ($this->transport)('POST', $this->api . $path, [
+		$json = $payload === null ? '' : (string) json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+		$headers = [
 			'Accept: application/vnd.github+json',
 			'Authorization: Bearer ' . $this->token,
 			'X-GitHub-Api-Version: 2022-11-28',
 			'User-Agent: BeyondBot',
-			'Content-Type: application/json',
-		], (string) $json);
+		];
+		if ($payload !== null)
+		{
+			$headers[] = 'Content-Type: application/json';
+		}
+		$r = ($this->transport)($payload === null ? 'GET' : 'POST', $this->api . $path, $headers, $json);
 		return [(int) ($r['status'] ?? 0), json_decode((string) ($r['body'] ?? ''), true)];
 	}
 
@@ -197,9 +244,12 @@ class github
 	public static function curl(string $method, string $url, array $headers, string $body): array
 	{
 		$ch = curl_init($url);
+		if ($method !== 'GET')
+		{
+			curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+		}
 		curl_setopt_array($ch, [
 			CURLOPT_CUSTOMREQUEST => $method,
-			CURLOPT_POSTFIELDS => $body,
 			CURLOPT_HTTPHEADER => $headers,
 			CURLOPT_RETURNTRANSFER => true,
 			CURLOPT_TIMEOUT => self::TIMEOUT,

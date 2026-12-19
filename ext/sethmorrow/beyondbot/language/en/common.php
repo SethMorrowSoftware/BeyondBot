@@ -24,6 +24,8 @@ $lang = array_merge($lang, [
 	// Added under an answer whose bug report was filed on GitHub (1.2.0). %s is the [url] of the issue.
 	'BEYONDBOT_ISSUE_FILED' => 'I have logged this bug on GitHub, where you can follow it: %s',
 	'BEYONDBOT_ISSUE_KNOWN' => 'This looks like a bug that is already logged on GitHub, where you can follow it: %s',
+	// Posted in the topic when a filing that failed during the answer worked on a later try.
+	'BEYONDBOT_ISSUE_LATER' => 'Earlier I could not log this bug on GitHub. It is logged now, where you can follow it: %s',
 	'BEYONDBOT_ISSUE_TRACKED' => 'This topic\'s bug is logged on GitHub, where you can follow it: %s',
 	'BEYONDBOT_LIMIT_NOTE' => [
 		1 => 'You have asked Beyond Bot %d question today, the daily limit. Please ask again tomorrow, or wait for another member to answer.',

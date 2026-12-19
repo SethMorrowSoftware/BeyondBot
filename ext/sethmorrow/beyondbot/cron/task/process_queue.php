@@ -77,7 +77,8 @@ class process_queue extends \phpbb\cron\task\base
 		// Questions that waited out a pause are not due yet (the pause
 		// pushes them an hour on), so a pause that is over counts as work.
 		return $this->store->pending_count(time()) > 0
-			|| ($this->settings && $this->settings->error_retry_due(time()));
+			|| ($this->settings && $this->settings->error_retry_due(time()))
+			|| ($this->settings && $this->settings->issue_retry_due(time()));
 	}
 
 	public function run()

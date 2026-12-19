@@ -205,8 +205,14 @@ class main_module
 				if ($new_token !== '')
 				{
 					$config_text->set('beyondbot_github_token', $new_token);
-					// A new token is the usual fix for a refused one.
+					// A new token is the usual fix for a refused one: what it
+					// refused is tried again at the queue's next run.
 					$config->set('beyondbot_github_error', '');
+					if (isset($config['beyondbot_issue_retry_at']))
+					{
+						$c->get('sethmorrow.beyondbot.reports')->retry_refused_now(time());
+						$config->set('beyondbot_issue_retry_at', $c->get('sethmorrow.beyondbot.reports')->next_retry(time()), false);
+					}
 				}
 				elseif ($request->variable('beyondbot_remove_github_token', 0))
 				{
@@ -439,6 +445,8 @@ class main_module
 				'U_GITHUB' => $repo !== '' ? reports::github_url($repo, $r, $public) : '',
 				'U_ISSUE' => (string) ($r['issue_url'] ?? ''),
 				'ISSUE_REPO' => (string) ($r['issue_repo'] ?? ''),
+				'ISSUE_STATE' => (string) ($r['issue_url'] ?? '') === '' ? (string) ($r['issue_state'] ?? '') : '',
+				'ISSUE_TRIES' => (int) ($r['issue_tries'] ?? 0),
 			]);
 			foreach (reports::STATUSES as $s)
 			{

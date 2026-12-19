@@ -83,6 +83,15 @@ class worker
 				break;
 			}
 		}
+		// Filings that failed earlier, a few a run, while there is time.
+		if (microtime(true) < $deadline)
+		{
+			$filed = $this->retry_filings(3, $before_job);
+			if ($filed)
+			{
+				$tally['issue_filed'] = $filed;
+			}
+		}
 		$this->store->prune($this->now() - 90 * 86400);
 		return $tally;
 	}
@@ -103,6 +112,10 @@ class worker
 		if (($job['kind'] ?? '') === store::KIND_REPORT)
 		{
 			return $this->capture($job, $q);
+		}
+		if (($job['kind'] ?? '') === store::KIND_FOLLOWUP)
+		{
+			return $this->followup($job, $q);
 		}
 
 		$asker = (int) $q['poster_id'];
@@ -325,10 +338,43 @@ class worker
 		}
 		if (!$this->forum->guests_can_read((int) $q['forum_id']))
 		{
+			if ((string) ($report['issue_state'] ?? '') !== '')
+			{
+				$this->reports->give_up($report_id);
+			}
 			return ['url' => '', 'kind' => 'private'];
 		}
 		$now = $this->now();
-		$repo = reports::pick_repo($this->settings->issue_repos(), $named_repo);
+		$repos = $this->settings->issue_repos();
+		$tried = (string) ($report['issue_repo'] ?? '');
+		$state = (string) ($report['issue_state'] ?? '');
+		$github = ($this->github_factory)($this->settings->github_token(), $this->settings->github_api());
+		$mark = reports::issue_mark($this->forum->board_url(), $report_id);
+		if ($state === 'pending' && $tried !== '')
+		{
+			// An earlier try got no clear answer, and GitHub may have opened
+			// the issue all the same: look for it before sending it again.
+			try
+			{
+				$found = $github->find_issue($tried, $mark, (int) ($report['issue_try_time'] ?? 0) - 120);
+			}
+			catch (\Throwable $e)
+			{
+				// Counted as a try, so GitHub being down does not make every run ask again.
+				$this->reports->mark_attempt($report_id, $tried, $now);
+				$this->settings->set_issue_retry_at($this->reports->next_retry($now));
+				$this->github_failed('looking for report #' . $report_id . ' in ' . $tried, $e->getMessage());
+				return null;
+			}
+			if ($found)
+			{
+				$this->reports->set_issue($report_id, $tried, $found['url'], $now);
+				$this->github_worked();
+				return ['url' => $found['url'], 'kind' => 'new'];
+			}
+		}
+		// A retry keeps the repository the first try chose, while it is still on the list.
+		$repo = $state !== '' && $tried !== '' && isset(array_change_key_case($repos)[strtolower($tried)]) ? reports::pick_repo($repos, $tried) : reports::pick_repo($repos, $named_repo);
 		$earlier = $dup_of ? $this->reports->get($dup_of) : null;
 		$earlier_url = $earlier && github::issue_ref((string) ($earlier['issue_url'] ?? '')) ? (string) $earlier['issue_url'] : '';
 		if ($earlier_url !== '' && strcasecmp((string) $earlier['issue_repo'], $repo) === 0
@@ -337,15 +383,17 @@ class worker
 			$this->reports->set_issue($report_id, (string) $earlier['issue_repo'], $earlier_url, $now, true);
 			return ['url' => $earlier_url, 'kind' => 'known'];
 		}
+		$this->reports->mark_attempt($report_id, $repo, $now);
 		try
 		{
-			$issue = ($this->github_factory)($this->settings->github_token(), $this->settings->github_api())
-				->create_issue($repo, (string) $report['title'], reports::issue_body($report, $this->forum->post_url((int) $q['post_id']), 4000),
-					$this->settings->issue_labels(), $earlier_url !== '' ? 'Possibly the same bug as ' . $earlier_url . ' (similar title).' : '');
+			$issue = $github->create_issue($repo, (string) $report['title'], reports::issue_body($report, $this->forum->post_url((int) $q['post_id']), 4000),
+				$this->settings->issue_labels(), ($earlier_url !== '' ? 'Possibly the same bug as ' . $earlier_url . " (similar title).\n\n" : '') . $mark);
 		}
 		catch (\Throwable $e)
 		{
-			$this->github_failed('filing report #' . $report_id . ' in ' . $repo . ': ' . $e->getMessage());
+			$this->reports->mark_failed($report_id, $e instanceof github_failure && $e->unsure());
+			$this->settings->set_issue_retry_at($this->reports->next_retry($now));
+			$this->github_failed('filing report #' . $report_id . ' in ' . $repo, $e->getMessage());
 			return null;
 		}
 		$this->reports->set_issue($report_id, $repo, $issue['url'], $now);
@@ -358,13 +406,13 @@ class worker
 	 * its issue, so a maintainer reading the issue sees the steps or the
 	 * version the member was asked for. Nothing is sent when nothing changed.
 	 */
-	protected function comment_changes(array $report, array $before, array $q): void
+	protected function comment_changes(array $report, array $before, array $q): bool
 	{
 		$ref = github::issue_ref((string) $report['issue_url']);
 		$changed = reports::changes($before, $report);
-		if (!$ref || !$changed)
+		if (!$ref || !$changed || !$this->forum->guests_can_read((int) $q['forum_id']))
 		{
-			return;
+			return false;
 		}
 		try
 		{
@@ -373,20 +421,192 @@ class worker
 		}
 		catch (\Throwable $e)
 		{
-			$this->github_failed('adding to ' . $ref['repo'] . ' #' . $ref['number'] . ': ' . $e->getMessage());
-			return;
+			$this->github_failed('adding to ' . $ref['repo'] . ' #' . $ref['number'], $e->getMessage());
+			return false;
 		}
 		$this->github_worked();
+		return true;
 	}
 
-	/** Log a GitHub failure once (not again while it repeats) and show it in the status panel. */
-	protected function github_failed(string $message): void
+	/**
+	 * Try again to file reports whose filing failed (1.2.0): a refused
+	 * token the admin has since replaced, GitHub down, a timeout. Each
+	 * waits longer than the last, up to reports::MAX_TRIES tries within
+	 * reports::RETRY_DAYS; a try that got no clear answer first looks for
+	 * the issue it may have opened. When one is filed, the bot says so in
+	 * the topic with the link, since the member's answer went without it.
+	 *
+	 * @return int how many were filed
+	 */
+	public function retry_filings(int $limit, ?callable $before = null): int
 	{
-		if ($this->settings->github_error() !== mb_substr($message, 0, 255))
+		if (!$this->reports || !$this->settings->issues_on())
 		{
-			$this->log?->add('critical', $this->settings->bot_user_id(), '127.0.0.1', 'LOG_BEYONDBOT_GITHUB_ERROR', false, [$message]);
+			return 0;
 		}
-		$this->settings->set_github_error($message);
+		$this->language->add_lang('common', 'sethmorrow/beyondbot');
+		$now = $this->now();
+		$filed = 0;
+		foreach ($this->reports->retry_due($now, $limit) as $row)
+		{
+			if ($before)
+			{
+				$before();
+			}
+			$id = (int) $row['report_id'];
+			$q = $this->forum->question((int) $row['post_id']);
+			if (!$q || self::visibility((int) $q['post_visibility']) !== 'approved')
+			{
+				$this->reports->give_up($id);
+				continue;
+			}
+			$this->issue = null;
+			$issue = $this->file_issue($id, (int) $row['dup_of'], null, $q);
+			if ($issue === null || $issue['url'] === '')
+			{
+				continue;
+			}
+			$filed++;
+			$this->issue = ['url' => $issue['url'], 'kind' => $issue['kind'] === 'known' ? 'known' : 'later'];
+			$reply_id = 0;
+			if ((int) $q['topic_status'] !== ITEM_LOCKED)
+			{
+				try
+				{
+					$reply_id = $this->forum->post_reply($this->settings->bot_user_id(), $q, ltrim($this->quote($q) . $this->issue_line()));
+				}
+				catch (\Throwable $e)
+				{
+					$reply_id = 0;
+				}
+			}
+			$this->store->log(['job_id' => 0, 'post_id' => (int) $q['post_id'], 'topic_id' => (int) $q['topic_id'], 'user_id' => (int) $q['poster_id'], 'log_time' => $now,
+				'outcome' => 'issue_filed', 'reply_post_id' => $reply_id,
+				'detail' => 'report #' . $id . ' filed on a later try' . $this->issue_detail() . ($reply_id ? '; the link was posted in the topic' : '; the link could not be posted')]);
+			$this->issue = null;
+		}
+		$this->settings->set_issue_retry_at($this->reports->next_retry($now));
+		return $filed;
+	}
+
+	/**
+	 * A later post by the member whose bug the bot filed, read for details
+	 * to add to the issue (1.2.0), so they need not call the bot again
+	 * after it asked for the steps or the version. Nothing is posted in
+	 * the forum; a comment goes on the issue only when the post adds
+	 * something. Uses the cheap report model and stops after
+	 * reports::MAX_FOLLOWUPS posts per report.
+	 */
+	protected function followup(array $job, array $q): string
+	{
+		$job_id = (int) $job['job_id'];
+		$now = $this->now();
+		$skip = function (string $reason) use ($job_id): string {
+			$this->store->update_job($job_id, ['status' => store::SKIPPED, 'reason' => $reason]);
+			return 'skipped';
+		};
+		if (!$this->reports || !$this->settings->enabled() || !$this->settings->issues_on())
+		{
+			return $skip('filing on GitHub is off');
+		}
+		$report = $this->reports->for_topic((int) $q['topic_id']);
+		if (!$report || (int) $report['user_id'] !== (int) $q['poster_id'] || !reports::followable($report, $now))
+		{
+			return $skip('no filed report of this member to add to');
+		}
+		$visibility = self::visibility((int) $q['post_visibility']);
+		if ($visibility === 'deleted')
+		{
+			return $skip('post deleted');
+		}
+		if ($visibility === 'unapproved')
+		{
+			$this->store->update_job($job_id, ['next_try' => $now + 600, 'reason' => 'waiting for moderator approval']);
+			return 'waiting';
+		}
+		$asker = (int) $q['poster_id'];
+		if (in_array((int) $q['user_type'], [USER_IGNORE, USER_INACTIVE], true) || $this->forum->is_banned($asker)
+			|| (int) $q['topic_status'] === ITEM_LOCKED || in_array((int) $q['topic_id'], $this->settings->for_limits()['blocked_topics'] ?? [], true))
+		{
+			return $skip('member or topic not answered');
+		}
+		if (!$this->forum->guests_can_read((int) $q['forum_id']))
+		{
+			return $skip('the forum is not open to guests');
+		}
+		if ($this->settings->api_key() === '' || (string) $this->settings->get('last_error') !== '')
+		{
+			$this->store->update_job($job_id, ['next_try' => $now + 3600, 'reason' => 'no working API key']);
+			return 'waiting';
+		}
+		if ($this->store->month_spent($now) >= $this->settings->for_limits()['month_cap_micro'])
+		{
+			$this->store->update_job($job_id, ['next_try' => $now + 3600, 'reason' => 'monthly spend cap reached']);
+			return 'waiting';
+		}
+
+		$started = microtime(true);
+		$base_log = ['job_id' => $job_id, 'post_id' => (int) $q['post_id'], 'topic_id' => (int) $q['topic_id'], 'user_id' => (int) $q['poster_id'], 'log_time' => $now];
+		$commented = false;
+		$reporter = function (array $input) use ($report, $q, &$commented): string {
+			// The issue keeps its title; anything else Claude gives is the report as it now reads.
+			$input['title'] = (string) $report['title'];
+			$fields = reports::clean($input);
+			if ($fields === null)
+			{
+				return 'Not saved: a report needs a summary.';
+			}
+			$this->reports->save($fields, [
+				'topic_id' => (int) $q['topic_id'],
+				'post_id' => (int) $q['post_id'],
+				'forum_id' => (int) $q['forum_id'],
+				'user_id' => (int) $report['user_id'],
+				'source' => (string) $report['source'],
+			], $this->now(), $this->settings->reports_daily());
+			$after = $this->reports->get((int) $report['report_id']);
+			$commented = $after !== null && $this->comment_changes($after, $report, $q);
+			return $commented ? 'Added to the issue.' : 'Nothing new to add.';
+		};
+		$responder = new responder(
+			($this->gateway_factory)($this->settings->api_key(), (string) $this->settings->get('api_base')),
+			$this->knowledge,
+			[
+				'model' => $this->settings->report_model(),
+				'effort' => 'low',
+				'max_tokens' => 2000,
+				'system' => prompt::FOLLOWUP_SYSTEM,
+				'reporter' => $reporter,
+			]
+		);
+		try
+		{
+			$r = $responder->capture(prompt::followup_turn($report, ['post_id' => (int) $q['post_id'], 'author' => $q['username'], 'text' => $q['text']]));
+		}
+		catch (gateway_error $e)
+		{
+			return $this->failed_call($job, $base_log + $this->usage_log([], $started), $e);
+		}
+		$this->reports->add_followup((int) $report['report_id']);
+		$log = $base_log + $this->usage_log($r['calls'], $started);
+		$this->store->update_job($job_id, ['status' => $commented ? store::DONE : store::SKIPPED, 'reason' => $commented ? '' : 'nothing new for the issue']);
+		$this->store->log($log + ['outcome' => $commented ? 'followup' : 'no_followup',
+			'detail' => $commented ? 'added to ' . $report['issue_url'] : ($r['reported'] ? 'read; nothing changed, or GitHub refused' : 'read; nothing new about the bug')]);
+		return $commented ? 'followup' : 'skipped';
+	}
+
+	/**
+	 * Show a GitHub failure in the status panel, and put it in the admin
+	 * log once: not again while the same reason repeats (retries of many
+	 * reports with a refused token are one problem, not twenty).
+	 */
+	protected function github_failed(string $what, string $why): void
+	{
+		$old = $this->settings->github_error();
+		if ($old === '' || !str_ends_with($old, ': ' . $why))
+		{
+			$this->log?->add('critical', $this->settings->bot_user_id(), '127.0.0.1', 'LOG_BEYONDBOT_GITHUB_ERROR', false, [$what . ': ' . $why]);
+		}
+		$this->settings->set_github_error($what . ': ' . $why);
 	}
 
 	protected function github_worked(): void
@@ -404,7 +624,7 @@ class worker
 		{
 			return '';
 		}
-		$key = ['new' => 'BEYONDBOT_ISSUE_FILED', 'known' => 'BEYONDBOT_ISSUE_KNOWN', 'tracked' => 'BEYONDBOT_ISSUE_TRACKED'][$this->issue['kind']];
+		$key = ['new' => 'BEYONDBOT_ISSUE_FILED', 'known' => 'BEYONDBOT_ISSUE_KNOWN', 'tracked' => 'BEYONDBOT_ISSUE_TRACKED', 'later' => 'BEYONDBOT_ISSUE_LATER'][$this->issue['kind']];
 		// "OpenXTalk-Beyond #12" reads better than a long address phpBB would shorten with "...".
 		$ref = github::issue_ref($this->issue['url']);
 		$label = $ref ? substr($ref['repo'], strpos($ref['repo'], '/') + 1) . ' #' . $ref['number'] : $this->issue['url'];

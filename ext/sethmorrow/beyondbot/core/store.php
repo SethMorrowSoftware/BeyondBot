@@ -43,6 +43,8 @@ class store
 	public const KIND_REPORT = 'report';
 	/** A mention of the bot's bug-report name ("@Bug Bot", 1.2.0): an answer that means to report a bug. */
 	public const KIND_BUG = 'bug';
+	/** A later post by the member whose bug the bot filed (1.2.0): read for details to add to its issue. */
+	public const KIND_FOLLOWUP = 'followup';
 
 	/** Queue a post once; a second call for the same post (an edit) does nothing. */
 	public function enqueue(int $post_id, int $topic_id, int $forum_id, int $user_id, int $now, string $kind = self::KIND_ANSWER): bool

@@ -183,6 +183,27 @@ class settings
 		return $out;
 	}
 
+	/** When a failed filing is next due to be tried again (1.2.0), or 0. Read by the queue's cron task. */
+	public function issue_retry_at(): int
+	{
+		return (int) ($this->config['beyondbot_issue_retry_at'] ?? 0);
+	}
+
+	public function set_issue_retry_at(int $at): void
+	{
+		if ($this->issue_retry_at() !== $at && isset($this->config['beyondbot_issue_retry_at']))
+		{
+			$this->config->set('beyondbot_issue_retry_at', $at, false);
+		}
+	}
+
+	/** Whether the queue's cron task has a failed filing to try again (cheap: config only). */
+	public function issue_retry_due(int $now): bool
+	{
+		$at = $this->issue_retry_at();
+		return $at > 0 && $now >= $at && (bool) ($this->config['beyondbot_issues_auto'] ?? false);
+	}
+
 	/** Why the last GitHub filing failed, or '' (1.2.0). Shown in the status panel. */
 	public function github_error(): string
 	{

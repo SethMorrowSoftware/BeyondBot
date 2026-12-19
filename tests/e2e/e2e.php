@@ -692,7 +692,8 @@ $gh_requests = function () use ($fake_log): array {
 	return is_file($f) ? array_map(fn ($l) => json_decode($l, true), array_filter(explode("\n", file_get_contents($f)))) : [];
 };
 // Issues opened, and comments added, kept apart.
-$gh_issues = fn (): array => array_values(array_filter($gh_requests(), fn ($r) => ($r['comment_on'] ?? null) === null));
+$gh_issues = fn (): array => array_values(array_filter($gh_requests(), fn ($r) => ($r['method'] ?? '') === 'POST' && ($r['comment_on'] ?? null) === null));
+$gh_lookups = fn (): array => array_values(array_filter($gh_requests(), fn ($r) => ($r['method'] ?? '') === 'GET'));
 $gh_comments = fn (): array => array_values(array_filter($gh_requests(), fn ($r) => ($r['comment_on'] ?? null) !== null));
 $config_text = $phpbb_container->get('config_text');
 $issue_line = fn (int $topic_id) => implode("\n", array_map(fn ($p) => $p['post_text'], bot_posts($topic_id)));
@@ -763,6 +764,32 @@ $c = count($gh_comments());
 $pg2b = post_as($gina, $forum_id, $pg1['topic_id'], '@Beyond Bot MARKER_BUG2 still 0.2.9');
 run_queue();
 check(count($gh_comments()) === $c, 'a post that adds nothing new adds no comment');
+
+// The member answers what the bot asked without calling it again: the details still reach the issue.
+$c = count($gh_comments());
+$n = count(fake_requests());
+$bp = count(bot_posts($pg1['topic_id']));
+$pf1 = post_as($gina, $forum_id, $pg1['topic_id'], 'MARKER_FOLLOW it is 0.3.1, on my Mac');
+check((queued($pf1['post_id'])['kind'] ?? null) === 'followup', 'a reply by the member whose bug was filed is queued to be read for its issue');
+run_queue();
+$cf = $gh_comments();
+$cf = end($cf) ?: [];
+check(count($gh_comments()) === $c + 1 && str_contains($cf['body']['body'] ?? '', 'Version: 0.3.1') && str_contains($cf['body']['body'] ?? '', 'Platform: macOS 15'), 'what it adds goes on the issue, with no new tag', $cf['body']['body'] ?? '');
+check(str_contains($cf['body']['body'] ?? '', "@\u{200B}octocat"), 'defused like the rest', $cf['body']['body'] ?? '');
+$freq = fake_requests()[$n] ?? [];
+check(($freq['body']['model'] ?? '') === $settings_svc->report_model() && count($freq['body']['tools'] ?? []) === 1, 'read by the report model, with only the report tool');
+check(str_contains($freq['body']['messages'][0]['content'] ?? '', 'version: 0.2.9') && str_contains($freq['body']['messages'][0]['content'] ?? '', 'MARKER_FOLLOW'), 'which is shown the filed report and the new post');
+$rf = $reports->for_topic($pg1['topic_id']);
+check($rf['title'] === 'Stack crashes when saving to a network drive' && $rf['version'] === '0.3.1' && (int) $rf['followups'] === 1, 'the report keeps its title, takes the version, and counts the post', json_encode($rf));
+check(count(bot_posts($pg1['topic_id'])) === $bp, 'nothing is posted in the topic');
+$c = count($gh_comments());
+$pf2 = post_as($gina, $forum_id, $pg1['topic_id'], 'thanks, I will wait for a fix');
+run_queue();
+check(count($gh_comments()) === $c && (queued($pf2['post_id'])['status'] ?? '') !== 'pending', 'a reply that adds nothing adds no comment');
+$lf = one('SELECT outcome FROM ' . $prefix . 'beyondbot_log WHERE post_id = ' . $pf2['post_id']);
+check(($lf['outcome'] ?? '') === 'no_followup', 'and is logged as read', json_encode($lf));
+$pf3 = post_as($alice, $forum_id, $pg1['topic_id'], 'MARKER_FOLLOW me too, on Linux');
+check(queued($pf3['post_id']) === null, 'a reply by someone else is not read for the issue');
 $last = bot_posts($pg1['topic_id']);
 $last = end($last)['post_text'] ?? '';
 check(str_contains($last, $url1) && str_contains($last, 'This topic'), 'and its answer links the same issue', $last);
@@ -820,6 +847,45 @@ check($rtext !== '' && !str_contains($rtext, 'github.com/SethMorrowSoftware/xtal
 check(str_contains((string) $config['beyondbot_github_error'], 'refused the token'), 'the status panel says why', (string) $config['beyondbot_github_error']);
 check((int) one('SELECT COUNT(*) AS n FROM ' . LOG_TABLE . " WHERE log_operation = 'LOG_BEYONDBOT_GITHUB_ERROR'")['n'] === 1, 'the admin log hears of it once');
 check(!str_contains((string) $config['beyondbot_github_error'], 'github_pat'), 'the token is never in the error');
+
+// The refused report is tried again later, once the token is fixed, and the member is given the link then.
+check($settings_svc->issue_retry_at() > time(), 'a refused filing is due again later', (string) $settings_svc->issue_retry_at());
+check(($rr['issue_state'] ?? '') === 'failed' && (int) $rr['issue_tries'] === 1 && $rr['issue_repo'] === 'SethMorrowSoftware/xtalk-suite', 'and the report remembers the try and where it went', json_encode($rr));
+$config_text->set('beyondbot_github_token', 'github_pat_e2e_test_token_0123456789');
+$reports->retry_refused_now(time());
+$config->set('beyondbot_issue_retry_at', $reports->next_retry(time()));
+$g = count($gh_issues());
+$posts_before = count(bot_posts($alice_bug['topic_id']));
+run_queue();
+$rr = $reports->for_topic($alice_bug['topic_id']);
+check(count($gh_issues()) === $g + 1 && ($gh_issues()[$g]['repo'] ?? '') === 'SethMorrowSoftware/xtalk-suite', 'after a new token it is filed, where the first try meant it to go', json_encode($gh_issues()[$g]['repo'] ?? null));
+check($rr['status'] === 'filed' && $rr['issue_state'] === '' && str_contains($rr['issue_url'], '/xtalk-suite/issues/'), 'and the report is filed', json_encode($rr));
+$later = bot_posts($alice_bug['topic_id']);
+check(count($later) === $posts_before + 1 && str_contains(end($later)['post_text'], $rr['issue_url']) && str_contains(end($later)['post_text'], 'It is logged now'), 'the member is given the link in the topic', end($later)['post_text'] ?? '');
+check($settings_svc->issue_retry_at() === 0, 'nothing is left to try');
+$li = one('SELECT detail FROM ' . $prefix . "beyondbot_log WHERE outcome = 'issue_filed' AND post_id = " . $alice_bug['post_id']);
+check($li && str_contains($li['detail'], 'filed on a later try'), 'the log says so', $li['detail'] ?? '');
+
+// GitHub makes the issue but answers too late: the next try finds it and never opens a second.
+$config_text->set('beyondbot_github_token', 'github_pat_timeout_0123456789abcdef');
+$g = count($gh_issues());
+$ps = post_as($gina, $forum_id, null, '@Beyond Bot MARKER_BUGSLOW my field loses its style', 'Lost style');
+run_queue();
+$rs = $reports->for_topic($ps['topic_id']);
+$made = $gh_issues()[$g] ?? [];
+check(count($gh_issues()) === $g + 1 && ($rs['issue_state'] ?? '') === 'pending' && $rs['issue_url'] === '', 'a late answer leaves the report pending, not failed', json_encode($rs));
+check(str_contains($made['body']['body'] ?? '', '<!-- beyondbot-report:') && str_contains($made['body']['body'] ?? '', ':' . $rs['report_id'] . ' -->'), 'the issue carries the board\'s mark for the report', $made['body']['body'] ?? '');
+check(!str_contains($issue_line($ps['topic_id']), '/issues/'), 'the answer has no link yet');
+$config_text->set('beyondbot_github_token', 'github_pat_e2e_test_token_0123456789');
+$db->sql_query('UPDATE ' . $prefix . 'beyondbot_reports SET issue_try_time = ' . (time() - 700) . ' WHERE report_id = ' . (int) $rs['report_id']);
+$config->set('beyondbot_issue_retry_at', 1);
+$l = count($gh_lookups());
+run_queue();
+$rs = $reports->for_topic($ps['topic_id']);
+check(count($gh_issues()) === $g + 1, 'the retry opens no second issue');
+check(count($gh_lookups()) === $l + 1 && str_contains($gh_lookups()[$l]['query'] ?? '', 'since=') && ($gh_lookups()[$l]['repo'] ?? '') === 'SethMorrowSoftware/OpenXTalk-Beyond', 'it looks in the repository it tried, since the try', json_encode($gh_lookups()[$l] ?? null));
+check($rs['status'] === 'filed' && str_ends_with($rs['issue_url'], '/issues/' . $made['number']), 'and adopts the issue GitHub made', json_encode($rs));
+check(str_contains($issue_line($ps['topic_id']), $rs['issue_url']), 'the member is given its link');
 
 // A forum guests cannot read: the report stays on the board, nothing goes to GitHub.
 $config_text->set('beyondbot_github_token', 'github_pat_e2e_test_token_0123456789');

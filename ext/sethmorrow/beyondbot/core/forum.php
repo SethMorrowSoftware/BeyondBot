@@ -158,6 +158,12 @@ class forum
 		return generate_board_url() . '/viewtopic.' . $this->php_ext . '?p=' . $post_id . '#p' . $post_id;
 	}
 
+	/** The board's own address, which tells its issues from another board's. */
+	public function board_url(): string
+	{
+		return generate_board_url();
+	}
+
 	/**
 	 * Whether a visitor who is not logged in may read this forum (1.2.0).
 	 * Only then is a report from it put in a public GitHub issue: words

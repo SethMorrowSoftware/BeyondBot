@@ -10,6 +10,7 @@ namespace sethmorrow\beyondbot\event;
 
 use sethmorrow\beyondbot\core\mention;
 use sethmorrow\beyondbot\core\settings;
+use sethmorrow\beyondbot\core\reports;
 use sethmorrow\beyondbot\core\store;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
@@ -29,9 +30,11 @@ class listener implements EventSubscriberInterface
 	protected store $store;
 	protected $utils;
 	protected \phpbb\user $user;
+	protected ?reports $reports;
 
-	public function __construct(settings $settings, store $store, $text_formatter_utils, \phpbb\user $user)
+	public function __construct(settings $settings, store $store, $text_formatter_utils, \phpbb\user $user, ?reports $reports = null)
 	{
+		$this->reports = $reports;
 		$this->settings = $settings;
 		$this->store = $store;
 		$this->utils = $text_formatter_utils;
@@ -93,6 +96,18 @@ class listener implements EventSubscriberInterface
 			if ($kind !== null)
 			{
 				$this->store->enqueue((int) $data['post_id'], (int) $data['topic_id'], $forum_id, $poster, time(), $kind);
+				return;
+			}
+			// A reply by the member whose bug the bot filed on GitHub, not
+			// calling the bot: read later for details to add to the issue
+			// (the steps or version the bot asked for). The switch is a
+			// config value, so with filing off this costs nothing; with it
+			// on, one indexed SELECT.
+			if ($this->reports && in_array($event['mode'] ?? '', ['reply', 'quote'], true)
+				&& (bool) $this->settings->get('issues_auto')
+				&& $this->reports->followup_target((int) $data['topic_id'], $poster, time()) !== null)
+			{
+				$this->store->enqueue((int) $data['post_id'], (int) $data['topic_id'], $forum_id, $poster, time(), store::KIND_FOLLOWUP);
 				return;
 			}
 		}
