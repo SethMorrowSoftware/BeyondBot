@@ -16,6 +16,8 @@
  *   MARKER_BUG2    the same, with a version and no steps (an update)
  *   MARKER_BUGEXT  a different bug, in an extension (its repository, xtalk-suite)
  *   MARKER_BUGNEW  another different bug, no repository named
+ *   MARKER_OXTB7   (report capture) a bug in OXTB7, its repository named
+ *                  when the tool asks for one
  *   MARKER_FOLLOW  (a later post read for its issue) a version and a system; else "NO"
  *   MARKER_BUGSLOW yet another bug (filed while GitHub answers too late)
  *   MARKER_BUGNEAR a bug whose title is only like MARKER_BUG's (a new issue naming that one)
@@ -194,7 +196,17 @@ if ($tool_names === ['record_bug_report'])
 	{
 		reply([['type' => 'text', 'text' => 'NO']], 'end_turn', $model, ['input_tokens' => 400, 'output_tokens' => 5, 'cache_read_input_tokens' => 0]);
 	}
-	reply([['type' => 'tool_use', 'id' => 'toolu_cap_1', 'name' => 'record_bug_report', 'input' => $report()]],
+	$input = $report();
+	// MARKER_OXTB7: a bug in OXTB7, read from a watched forum while filing is on (1.2.0).
+	if (str_contains($first, 'MARKER_OXTB7'))
+	{
+		$input = $report(['title' => 'OXTB7 freezes when the message box opens', 'component' => 'IDE', 'summary' => 'In OXTB7 the IDE stops responding when the message box opens.']);
+		if (isset($req['tools'][0]['input_schema']['properties']['repository']) || isset($req['tools'][0]['inputSchema']['properties']['repository']))
+		{
+			$input['repository'] = 'SethMorrowSoftware/OXTB7';
+		}
+	}
+	reply([['type' => 'tool_use', 'id' => 'toolu_cap_1', 'name' => 'record_bug_report', 'input' => $input]],
 		'tool_use', $model, ['input_tokens' => 400, 'output_tokens' => 120, 'cache_read_input_tokens' => 0]);
 }
 if (str_contains($first, 'MARKER_BUG') && !$is_tool_turn)

@@ -64,7 +64,7 @@ class responder
 		$text = static fn (string $d) => ['type' => 'string', 'description' => $d];
 		$tool = [
 			'name' => self::REPORT_TOOL,
-			'description' => 'Save a bug report for the OXT-Beyond maintainers to look at later. Use it only when a post describes a bug in OXT-Beyond or an xTalk Suite extension: something that does not work as the docs say, a crash, a wrong result, a broken build or download. Not for questions, how-to help, feature requests or a mistake in the member\'s own script. Use it at most once per answer. It does not reply to anyone; still answer the member as usual.',
+			'description' => 'Save a bug report for the OXT-Beyond maintainers to look at later. Use it only when a post describes a bug in OXT-Beyond, OXT-Beyond Experimental, OXTB7 or an xTalk Suite extension: something that does not work as the docs say, a crash, a wrong result, a broken build or download. Not for questions, how-to help, feature requests or a mistake in the member\'s own script. Use it at most once per answer. It does not reply to anyone; still answer the member as usual.',
 			'inputSchema' => [
 				'type' => 'object',
 				'properties' => [

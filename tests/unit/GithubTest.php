@@ -315,7 +315,7 @@ final class GithubTest extends TestCase
 	public function testDefaultReposParse(): void
 	{
 		$repos = settings::parse_repos(settings::DEFAULT_ISSUE_REPOS);
-		$this->assertSame(['SethMorrowSoftware/OpenXTalk-Beyond', 'SethMorrowSoftware/xtalk-suite', 'SethMorrowSoftware/beyond-experimental', 'SethMorrowSoftware/BeyondBot'], array_keys($repos));
+		$this->assertSame(['SethMorrowSoftware/OpenXTalk-Beyond', 'SethMorrowSoftware/xtalk-suite', 'SethMorrowSoftware/beyond-experimental', 'SethMorrowSoftware/OXTB7', 'SethMorrowSoftware/BeyondBot'], array_keys($repos));
 		foreach ($repos as $what)
 		{
 			$this->assertNotSame('', $what);

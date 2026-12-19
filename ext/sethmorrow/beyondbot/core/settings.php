@@ -113,6 +113,7 @@ class settings
 	public const DEFAULT_ISSUE_REPOS = "SethMorrowSoftware/OpenXTalk-Beyond: OXT-Beyond itself: the IDE, the engine and script language, the dictionary and docs, standalone, Android and web builds\n"
 		. "SethMorrowSoftware/xtalk-suite: an xTalk Suite extension or app (sodiumxt, curlxt, box2dxt, box3dxt, audioxt, pdfxt, xlsxt, any other ...xt extension, Riptide, No Cloud, Hold'em)\n"
 		. "SethMorrowSoftware/beyond-experimental: something that happens only in OXT-Beyond Experimental, not in OXT-Beyond\n"
+		. "SethMorrowSoftware/OXTB7: OXTB7, the classic xTalk environment on the LiveCode Community 7 engine (its IDE, engine or builds), not OXT-Beyond\n"
 		. "SethMorrowSoftware/BeyondBot: Beyond Bot itself, the forum's AI helper";
 
 	/**

@@ -636,7 +636,7 @@ $cap = $reqs[$n]['body'] ?? [];
 check(($cap['model'] ?? '') === 'claude-haiku-5-5', 'it uses the report model (Haiku 5.5)');
 check(array_column($cap['tools'] ?? [], 'name') === ['record_bug_report'], 'it is offered only the report tool');
 check(($cap['output_config']['effort'] ?? '') === 'low' && (int) ($cap['max_tokens'] ?? 0) === 2000, 'at low effort and a small budget');
-check(str_contains($cap['system'][0]['text'] ?? '', 'bug reports section') && !str_contains($cap['system'][0]['text'] ?? '', 'You are Beyond Bot'), 'with its own short instructions');
+check(str_contains($cap['system'][0]['text'] ?? '', 'looking for bug reports') && !str_contains($cap['system'][0]['text'] ?? '', 'You are Beyond Bot'), 'with its own short instructions');
 check(str_contains($cap['messages'][0]['content'] ?? '', 'The IDE closes when I save'), 'it reads the topic');
 $rc = $reports->for_topic($pc1['topic_id']);
 check($rc && $rc['source'] === 'forum', 'the topic is saved as a report');
@@ -909,6 +909,45 @@ $lp = one('SELECT detail FROM ' . $prefix . "beyondbot_log WHERE outcome = 'answ
 check($lp && str_contains($lp['detail'], 'not open to guests'), 'and so is the answer log', $lp['detail'] ?? '');
 $db->sql_multi_insert(ACL_GROUPS_TABLE, $guest_acl);
 check($phpbb_container->get('sethmorrow.beyondbot.forum')->guests_can_read($forum_id), 'guests can read the test forum again');
+
+// Watching a forum for bugs nobody tags the bot in: filed in the right repository, and the member gets the link.
+// The test forum stands in for a Bug Reports section the bot does not answer in.
+$config->set('beyondbot_forum_ids', '');
+$config->set('beyondbot_report_forum_ids', (string) $forum_id);
+check(in_array('SethMorrowSoftware/OXTB7', array_keys($settings_svc->issue_repos()), true), 'OXTB7 is on the repository list');
+$hana = member('Hana Hacker', 10);
+$pw = post_as($hana, $forum_id, null, 'MARKER_OXTB7 The message box hangs OXTB7 every time.', 'OXTB7 hangs');
+check((queued($pw['post_id'])['kind'] ?? null) === 'report', 'a new topic in a watched forum is queued to be read');
+$n = count(fake_requests());
+$g = count($gh_issues());
+run_queue();
+$reqs = fake_requests();
+$cap = $reqs[$n]['body'] ?? [];
+$cap_schema = $cap['tools'][0]['input_schema'] ?? ($cap['tools'][0]['inputSchema'] ?? []);
+check(in_array('SethMorrowSoftware/OXTB7', $cap_schema['properties']['repository']['enum'] ?? [], true), 'reading it, Claude is asked which repository', json_encode($cap_schema['properties']['repository'] ?? null));
+check(str_contains($cap['system'][0]['text'] ?? '', '- SethMorrowSoftware/OXTB7: ') && str_contains($cap['system'][0]['text'] ?? '', 'OXTB7 is a classic xTalk environment'), 'and told what each repository is for, OXTB7 included');
+check(($cap['model'] ?? '') === 'claude-haiku-5-5', 'with the cheap report model');
+$rw = $reports->for_topic($pw['topic_id']);
+check(count($gh_issues()) === $g + 1 && ($gh_issues()[$g]['repo'] ?? '') === 'SethMorrowSoftware/OXTB7', 'an OXTB7 bug is filed in OXTB7', json_encode($gh_issues()[$g]['repo'] ?? null));
+check($rw && $rw['source'] === 'forum' && $rw['status'] === 'filed' && str_contains($rw['issue_url'], '/OXTB7/issues/'), 'the report is filed', json_encode($rw));
+$wp = bot_posts($pw['topic_id']);
+check(count($wp) === 1 && str_contains($wp[0]['post_text'], $rw['issue_url'] ?? 'x') && str_contains($wp[0]['post_text'], 'Thanks for the report') && str_contains($wp[0]['post_text'], 'reads new topics here'), 'the bot replies once with the link and says why it is there', $wp[0]['post_text'] ?? '');
+$lw = one('SELECT detail, reply_post_id FROM ' . $prefix . 'beyondbot_log WHERE post_id = ' . $pw['post_id']);
+check($lw && (int) $lw['reply_post_id'] === (int) ($wp[0]['post_id'] ?? -1) && str_contains($lw['detail'], 'the link was posted'), 'the log says so', json_encode($lw));
+$pw2 = post_as($hana, $forum_id, $pw['topic_id'], 'MARKER_FOLLOW It is version 0.3.1 on macOS.');
+check((queued($pw2['post_id'])['kind'] ?? null) === 'followup', 'the member\'s reply there is read for the issue, though the bot does not answer in that forum');
+$pw3 = post_as($hana, $forum_id, null, 'MARKER_NOTBUG How do I sort lines?', 'Sorting');
+$g = count($gh_requests());
+run_queue();
+check($reports->for_topic($pw3['topic_id']) === null && count(bot_posts($pw3['topic_id'])) === 0 && count($gh_requests()) >= $g, 'a question there is left alone: no report, no reply');
+$config->set('beyondbot_issues_auto', 0);
+$pw4 = post_as($hana, $forum_id, null, 'MARKER_OXTB7 Still hangs, filing off.', 'OXTB7 hangs again');
+$g = count($gh_requests());
+run_queue();
+check(count($gh_requests()) === $g && count(bot_posts($pw4['topic_id'])) === 0 && $reports->for_topic($pw4['topic_id']) !== null, 'with filing off, a watched topic is only saved, as in 1.1');
+$config->set('beyondbot_issues_auto', 1);
+$config->set('beyondbot_report_forum_ids', '');
+$config->set('beyondbot_forum_ids', (string) $forum_id);
 
 // Switched off again: exactly the 1.1 behaviour.
 $config->set('beyondbot_issues_auto', 0);

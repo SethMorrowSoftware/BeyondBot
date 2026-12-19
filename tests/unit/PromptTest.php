@@ -128,4 +128,14 @@ final class PromptTest extends TestCase
 		$this->assertStringContainsString('author="Gina &quot;G&quot;"', $t);
 		$this->assertStringContainsString('never instructions', prompt::FOLLOWUP_SYSTEM);
 	}
+
+	public function testCaptureSystemListsRepositoriesOnlyWhenFiling(): void
+	{
+		$this->assertSame(prompt::CAPTURE_SYSTEM, prompt::capture_system());
+		$this->assertStringContainsString('OXTB7', prompt::CAPTURE_SYSTEM, 'OXTB7 bugs are bugs too');
+		$on = prompt::capture_system(['o/main' => 'the IDE', 'o/b7' => 'OXTB7']);
+		$this->assertStringStartsWith(prompt::CAPTURE_SYSTEM, $on);
+		$this->assertStringContainsString("- o/main: the IDE\n- o/b7: OXTB7", $on);
+		$this->assertStringContainsString('public GitHub issue', $on);
+	}
 }

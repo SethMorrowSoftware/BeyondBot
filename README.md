@@ -30,9 +30,11 @@ and source.
 - It can file those reports on GitHub itself (off until you switch it
   on and save a token): each bug a member tells it about becomes a
   public issue in the repository it belongs in (OXT-Beyond, the xTalk
-  Suite, Experimental or Beyond Bot, from a list you edit), and the
-  answer ends with the issue's link so the member can follow it. While
-  it is on, members can also call it `@Bug Bot` to report a bug.
+  Suite, Experimental, OXTB7 or Beyond Bot, from a list you edit), and
+  the answer ends with the issue's link so the member can follow it.
+  While it is on, members can also call it `@Bug Bot` to report a bug,
+  and the forums you tick for new topics are watched: a bug posted
+  there is filed too, and the bot replies with the link.
 
 ## How it works
 
@@ -109,7 +111,7 @@ Recommended:
 | New reports per day, whole board | 20 | one report per topic; later posts fill it in |
 | GitHub repository for issues | SethMorrowSoftware/OpenXTalk-Beyond | where the Create GitHub issue button points |
 | File reports on GitHub | off | needs a token; see below |
-| Repositories it files in | OXT-Beyond, xtalk-suite, beyond-experimental, BeyondBot | one a line, `owner/name: what belongs there`; the first is the fallback |
+| Repositories it files in | OXT-Beyond, xtalk-suite, beyond-experimental, OXTB7, BeyondBot | one a line, `owner/name: what belongs there`; the first is the fallback |
 | Labels on new issues | bug | should exist in every listed repository; a refused label files the issue without labels |
 | Bug report name | Bug Bot | a second name members can call it by while filing is on |
 
@@ -143,9 +145,15 @@ names, email addresses, keys and paths with a user name. Any `@name`,
 `#123`, `GH-123` or link to another issue from a post is made inert so
 it cannot ping anyone or touch other issues, and an HTML comment is
 shown rather than hidden. Nothing from a forum guests cannot read is
-put on GitHub: the report stays on the Bug reports page. Reports read from
-forums ticked under **Also read every new topic in** are not filed:
-nobody asked, and there is nobody to give the link to. The daily report
+put on GitHub: the report stays on the Bug reports page. To watch forums
+for bugs nobody tags the bot in, tick them under **Also read every new
+topic in**: each new topic there is read once by the report model
+(about a tenth of a cent on Haiku 5.5), and one that describes a bug in
+OXT-Beyond, Experimental, OXTB7 or an xTalk Suite extension is filed in
+its repository like any other, with a short reply in the topic giving
+the link ("Thanks for the report. I have logged this bug on GitHub...").
+Questions and discussions are left alone, and the member's later
+replies there go on the issue as above. The daily report
 limit covers issues too. If GitHub refuses (an expired token, say), the
 member still gets an answer, the report stays on the Bug reports page,
 and the status panel and the board's error log say why (once, however

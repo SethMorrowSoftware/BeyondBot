@@ -467,13 +467,15 @@ class worker
 				continue;
 			}
 			$filed++;
-			$this->issue = ['url' => $issue['url'], 'kind' => $issue['kind'] === 'known' ? 'known' : 'later'];
+			// A topic the bot read on its own never heard from it, so "earlier I could not" would make no sense there.
+			$this->issue = ['url' => $issue['url'], 'kind' => $issue['kind'] === 'known' ? 'known' : ((string) ($row['source'] ?? '') === 'forum' ? 'monitor' : 'later')];
 			$reply_id = 0;
 			if ((int) $q['topic_status'] !== ITEM_LOCKED)
 			{
 				try
 				{
-					$reply_id = $this->forum->post_reply($this->settings->bot_user_id(), $q, ltrim($this->quote($q) . $this->issue_line()));
+					$reply_id = $this->forum->post_reply($this->settings->bot_user_id(), $q, ltrim($this->quote($q) . $this->issue_line())
+						. ($this->issue['kind'] === 'monitor' ? "\n\n" . $this->language->lang('BEYONDBOT_MONITOR_FOOTER') : ''));
 				}
 				catch (\Throwable $e)
 				{
@@ -624,7 +626,7 @@ class worker
 		{
 			return '';
 		}
-		$key = ['new' => 'BEYONDBOT_ISSUE_FILED', 'known' => 'BEYONDBOT_ISSUE_KNOWN', 'tracked' => 'BEYONDBOT_ISSUE_TRACKED', 'later' => 'BEYONDBOT_ISSUE_LATER'][$this->issue['kind']];
+		$key = ['new' => 'BEYONDBOT_ISSUE_FILED', 'known' => 'BEYONDBOT_ISSUE_KNOWN', 'tracked' => 'BEYONDBOT_ISSUE_TRACKED', 'later' => 'BEYONDBOT_ISSUE_LATER', 'monitor' => 'BEYONDBOT_ISSUE_MONITOR'][$this->issue['kind']];
 		// "OpenXTalk-Beyond #12" reads better than a long address phpBB would shorten with "...".
 		$ref = github::issue_ref($this->issue['url']);
 		$label = $ref ? substr($ref['repo'], strpos($ref['repo'], '/') + 1) . ' #' . $ref['number'] : $this->issue['url'];
@@ -641,9 +643,12 @@ class worker
 	}
 
 	/**
-	 * A new topic in a bug forum, read once for a report. No reply is
-	 * posted. The member limits do not apply (nobody asked the bot), but
-	 * the switch, the key, the spend cap and the daily report limit do.
+	 * A new topic in a bug forum, read once for a report. The member
+	 * limits do not apply (nobody asked the bot), but the switch, the key,
+	 * the spend cap and the daily report limit do. Nothing is posted,
+	 * unless reports are filed on GitHub: then a bug found this way is
+	 * filed too, in the repository it belongs in, and a short reply with
+	 * the issue's link is posted so the member can follow it.
 	 */
 	protected function capture(array $job, array $q): string
 	{
@@ -689,6 +694,9 @@ class worker
 
 		$started = microtime(true);
 		$base_log = ['job_id' => $job_id, 'post_id' => (int) $q['post_id'], 'topic_id' => (int) $q['topic_id'], 'user_id' => (int) $q['poster_id'], 'log_time' => $now];
+		$this->issue = null;
+		$file = $this->settings->issues_on();
+		$repos = $file ? $this->settings->issue_repos() : [];
 		$responder = new responder(
 			($this->gateway_factory)($this->settings->api_key(), (string) $this->settings->get('api_base')),
 			$this->knowledge,
@@ -696,8 +704,9 @@ class worker
 				'model' => $this->settings->report_model(),
 				'effort' => 'low',
 				'max_tokens' => 2000,
-				'system' => prompt::CAPTURE_SYSTEM,
-				'reporter' => $this->reporter($q, 'forum'),
+				'system' => prompt::capture_system($repos),
+				'reporter' => $this->reporter($q, 'forum', $file),
+				'repos' => $repos,
 			]
 		);
 		$turn = prompt::capture_turn(
@@ -713,8 +722,28 @@ class worker
 			return $this->failed_call($job, $base_log + $this->usage_log([], $started), $e);
 		}
 		$log = $base_log + $this->usage_log($r['calls'], $started);
-		$this->store->update_job($job_id, ['status' => $r['reported'] ? store::DONE : store::SKIPPED, 'reason' => $r['reported'] ? '' : 'not a bug report']);
-		$this->store->log($log + ['outcome' => $r['reported'] ? 'report' : 'no_report', 'detail' => $r['reported'] ? $r['said'] : 'read; not a bug report']);
+		// Filed on GitHub: tell the member where to follow it, in a short
+		// reply of its own (nobody called the bot, so there is no answer
+		// to put the link under). A failed filing posts nothing now; the
+		// retry posts the link once it goes through.
+		$reply_id = 0;
+		if ($r['reported'] && $this->issue !== null && $this->issue['url'] !== '' && (int) $q['topic_status'] !== ITEM_LOCKED)
+		{
+			$this->issue['kind'] = $this->issue['kind'] === 'known' ? 'known' : 'monitor';
+			try
+			{
+				$reply_id = $this->forum->post_reply($this->settings->bot_user_id(), $q,
+					ltrim($this->issue_line()) . "\n\n" . $this->language->lang('BEYONDBOT_MONITOR_FOOTER'));
+			}
+			catch (\Throwable $e)
+			{
+				$reply_id = 0;
+			}
+		}
+		$this->store->update_job($job_id, ['status' => $r['reported'] ? store::DONE : store::SKIPPED, 'reason' => $r['reported'] ? '' : 'not a bug report', 'reply_post_id' => $reply_id]);
+		$this->store->log($log + ['outcome' => $r['reported'] ? 'report' : 'no_report', 'reply_post_id' => $reply_id,
+			'detail' => $r['reported'] ? $r['said'] . $this->issue_detail() . ($reply_id ? '; the link was posted in the topic' : '') : 'read; not a bug report']);
+		$this->issue = null;
 		return $r['reported'] ? 'reported' : 'skipped';
 	}
 

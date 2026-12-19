@@ -59,10 +59,10 @@ class listener implements EventSubscriberInterface
 		$answers_here = in_array($forum_id, $this->settings->forum_ids(), true);
 		// A new topic (not a reply or an edit) in a forum ticked for bug
 		// report capture is read once for a report, mention or not.
-		$capture_here = $this->settings->reports_enabled()
-			&& ($event['mode'] ?? '') === 'post'
+		$watched_here = $this->settings->reports_enabled()
 			&& in_array($forum_id, $this->settings->report_forum_ids(), true);
-		if (!$answers_here && !$capture_here)
+		$capture_here = $watched_here && ($event['mode'] ?? '') === 'post';
+		if (!$answers_here && !$watched_here)
 		{
 			return;
 		}
@@ -98,18 +98,20 @@ class listener implements EventSubscriberInterface
 				$this->store->enqueue((int) $data['post_id'], (int) $data['topic_id'], $forum_id, $poster, time(), $kind);
 				return;
 			}
-			// A reply by the member whose bug the bot filed on GitHub, not
-			// calling the bot: read later for details to add to the issue
-			// (the steps or version the bot asked for). The switch is a
-			// config value, so with filing off this costs nothing; with it
-			// on, one indexed SELECT.
-			if ($this->reports && in_array($event['mode'] ?? '', ['reply', 'quote'], true)
-				&& (bool) $this->settings->get('issues_auto')
-				&& $this->reports->followup_target((int) $data['topic_id'], $poster, time()) !== null)
-			{
-				$this->store->enqueue((int) $data['post_id'], (int) $data['topic_id'], $forum_id, $poster, time(), store::KIND_FOLLOWUP);
-				return;
-			}
+		}
+		// A reply by the member whose bug the bot filed on GitHub, not
+		// calling the bot: read later for details to add to the issue
+		// (the steps or version the bot asked for). In the forums the bot
+		// answers in and the ones it watches for bugs (where it may have
+		// filed a topic nobody tagged it in). The switch is a config
+		// value, so with filing off this costs nothing; with it on, one
+		// indexed SELECT.
+		if ($this->reports && in_array($event['mode'] ?? '', ['reply', 'quote'], true)
+			&& (bool) $this->settings->get('issues_auto')
+			&& $this->reports->followup_target((int) $data['topic_id'], $poster, time()) !== null)
+		{
+			$this->store->enqueue((int) $data['post_id'], (int) $data['topic_id'], $forum_id, $poster, time(), store::KIND_FOLLOWUP);
+			return;
 		}
 		if ($capture_here)
 		{

@@ -107,7 +107,7 @@ $lang = array_merge($lang, [
 
 	'ACP_BEYONDBOT_REPORTS_HEAD' => 'Bug reports',
 	'ACP_BEYONDBOT_ISSUES_HEAD' => 'Bug reports on GitHub',
-	'ACP_BEYONDBOT_ISSUES_INTRO' => 'The bot can file the bug reports members tell it about as public GitHub issues, in the repository each bug belongs in, and add the issue\'s link under its answer so the member can follow it. Only reports told to the bot are filed (not topics read from the forums ticked above), within the daily report limit; a report like one already filed links that issue instead of opening another.',
+	'ACP_BEYONDBOT_ISSUES_INTRO' => 'The bot can file the bug reports members tell it about as public GitHub issues, in the repository each bug belongs in, and add the issue\'s link under its answer so the member can follow it. Bugs found in new topics in the forums ticked above are filed too, with a short reply in the topic giving the link. All within the daily report limit; a report like one already filed links that issue instead of opening another.',
 	'ACP_BEYONDBOT_ISSUES_AUTO' => 'File reports on GitHub',
 	'ACP_BEYONDBOT_ISSUES_AUTO_EXPLAIN' => 'Needs Save bug reports on, a token and at least one repository below.',
 	'ACP_BEYONDBOT_ISSUES_NOT_READY' => 'Not filing yet: save a token, list a repository and keep Save bug reports on.',
@@ -131,7 +131,7 @@ $lang = array_merge($lang, [
 	'ACP_BEYONDBOT_REPORTS_ENABLED' => 'Save bug reports',
 	'ACP_BEYONDBOT_REPORTS_ENABLED_EXPLAIN' => 'When a member tells the bot about a bug in OXT-Beyond or an xTalk Suite extension, it saves a short report to the Bug reports page as well as answering.',
 	'ACP_BEYONDBOT_REPORT_FORUMS' => 'Also read every new topic in',
-	'ACP_BEYONDBOT_REPORT_FORUMS_EXPLAIN' => 'Optional. Each new topic in a ticked forum is read once by the model below and saved as a report if it describes a bug, even when nobody tags the bot. Nothing is posted. Tick none to save reports only when the bot is asked.',
+	'ACP_BEYONDBOT_REPORT_FORUMS_EXPLAIN' => 'Optional. Each new topic in a ticked forum is read once by the model below and saved as a report if it describes a bug, even when nobody tags the bot. Nothing is posted, unless reports are filed on GitHub (below): then the bug is filed and the bot replies with the link. Tick none to save reports only when the bot is asked.',
 	'ACP_BEYONDBOT_REPORT_MODEL' => 'Model for reading new topics',
 	'ACP_BEYONDBOT_REPORT_MODEL_EXPLAIN' => 'Haiku 5.5 is plenty for this and costs about a tenth of a cent a topic. It counts towards the monthly spend cap.',
 	'ACP_BEYONDBOT_REPORTS_DAILY' => 'New reports per day, whole board',
