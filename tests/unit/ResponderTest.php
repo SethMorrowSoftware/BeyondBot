@@ -248,4 +248,26 @@ final class ResponderTest extends TestCase
 		$this->assertFalse($c['reported']);
 		$this->assertSame('', $c['said']);
 	}
+
+	public function testTheReportToolAsksForARepositoryWhenReportsAreFiled(): void
+	{
+		$repos = ['o/main' => 'the IDE', 'o/ext' => 'extensions'];
+		$plain = responder::report_tool();
+		$this->assertArrayNotHasKey('repository', $plain['inputSchema']['properties'], '1.1 shape when nothing is filed');
+		$t = responder::report_tool($repos);
+		$r = $t['inputSchema']['properties']['repository'];
+		$this->assertSame(['o/main', 'o/ext'], $r['enum']);
+		$this->assertStringContainsString('o/ext: extensions.', $r['description']);
+		$this->assertStringContainsString('If unsure, use o/main.', $r['description']);
+		$this->assertSame(array_keys($t['inputSchema']['properties']), $t['inputSchema']['required']);
+		$this->assertStringContainsString('GitHub issue', $t['description']);
+		$this->assertStringContainsString('no names, email addresses, passwords, keys', $t['description'], 'the issue is public');
+		$this->assertStringNotContainsString('email addresses', $plain['description'], 'the 1.1 description is unchanged');
+
+		$g = new FakeGateway(fn () => self::reply('end_turn', [], 'ok'));
+		(new responder($g, new FakeKnowledge(), ['model' => 'm', 'system' => 'S', 'reporter' => fn () => 'saved', 'repos' => $repos]))->answer('Q');
+		$sent = end($g->requests[0]['tools']);
+		$this->assertSame(['o/main', 'o/ext'], $sent['inputSchema']['properties']['repository']['enum']);
+		$this->assertArrayNotHasKey('repos', $g->requests[0], 'the list reaches the API only inside the tool');
+	}
 }

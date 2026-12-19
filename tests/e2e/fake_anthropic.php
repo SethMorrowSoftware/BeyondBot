@@ -14,6 +14,14 @@
  *   MARKER_INJECT  an answer full of things the filter must remove
  *   MARKER_BUG     a record_bug_report call, then the usual answer
  *   MARKER_BUG2    the same, with a version and no steps (an update)
+ *   MARKER_BUGEXT  a different bug, in an extension (its repository, xtalk-suite)
+ *   MARKER_BUGNEW  another different bug, no repository named
+ *   MARKER_OXTB7   (report capture) a bug in OXTB7, its repository named
+ *                  when the tool asks for one
+ *   MARKER_FOLLOW  (a later post read for its issue) a version and a system; else "NO"
+ *   MARKER_BUGSLOW yet another bug (filed while GitHub answers too late)
+ *   MARKER_BUGNEAR a bug whose title is only like MARKER_BUG's (a new issue naming that one)
+ *   /repos/O/R/issues, /repos/O/R/issues/N/comments  GitHub (see below)
  *   (report capture: only the report tool offered) a report, or "NO"
  *                  when the post says MARKER_NOTBUG
  *   (none)         a lookup of "put", then an answer that uses it
@@ -21,6 +29,62 @@
 
 $log = getenv('FAKE_LOG') ?: sys_get_temp_dir() . '/fake_anthropic.jsonl';
 $body = file_get_contents('php://input');
+
+// A stand-in for GitHub (1.2.0): create an issue, comment on one, and
+// list a repository's issues (newest first), logged to its own file so
+// the Claude requests keep their order. A token with "refused" in it gets
+// GitHub's 401. One with "timeout" in it has its issue made, then gets a
+// 504, as when GitHub answers too late; the listing still shows it.
+// Issues are numbered 1, 2... across repositories; a comment's line
+// carries its issue's number.
+if (preg_match('#^/repos/([^/]+/[^/]+)/issues(?:/(\d+)/comments)?(?:\?.*)?$#', $_SERVER['REQUEST_URI'] ?? '', $m))
+{
+	$gh_log = $log . '.github';
+	$headers = array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER);
+	$auth = $headers['authorization'] ?? '';
+	$comment_on = isset($m[2]) && $m[2] !== '' ? (int) $m[2] : null;
+	$earlier = is_file($gh_log) ? array_map(fn ($l) => json_decode($l, true), array_filter(explode("\n", file_get_contents($gh_log)))) : [];
+	$created = array_values(array_filter($earlier, fn ($r) => ($r['method'] ?? '') === 'POST' && ($r['comment_on'] ?? null) === null && !str_contains($r['headers']['authorization'] ?? '', 'refused')));
+	header('Content-Type: application/json');
+	if ($_SERVER['REQUEST_METHOD'] === 'GET')
+	{
+		file_put_contents($gh_log, json_encode(['repo' => $m[1], 'comment_on' => null, 'method' => 'GET', 'query' => $_SERVER['QUERY_STRING'] ?? '', 'headers' => $headers]) . "\n", FILE_APPEND);
+		if (str_contains($auth, 'refused'))
+		{
+			http_response_code(401);
+			echo json_encode(['message' => 'Bad credentials']);
+			exit;
+		}
+		$list = [];
+		foreach (array_reverse($created) as $r)
+		{
+			if (strcasecmp($r['repo'], $m[1]) === 0)
+			{
+				$list[] = ['number' => $r['number'], 'html_url' => 'https://github.com/' . $r['repo'] . '/issues/' . $r['number'], 'body' => $r['body']['body'] ?? ''];
+			}
+		}
+		echo json_encode($list);
+		exit;
+	}
+	$n = count($created) + 1;
+	file_put_contents($gh_log, json_encode(['repo' => $m[1], 'comment_on' => $comment_on, 'number' => $comment_on === null ? $n : null, 'method' => $_SERVER['REQUEST_METHOD'], 'headers' => $headers, 'body' => json_decode($body, true)]) . "\n", FILE_APPEND);
+	if (str_contains($auth, 'refused'))
+	{
+		http_response_code(401);
+		echo json_encode(['message' => 'Bad credentials']);
+		exit;
+	}
+	if (str_contains($auth, 'timeout'))
+	{
+		http_response_code(504);
+		echo 'Gateway Timeout';
+		exit;
+	}
+	http_response_code(201);
+	echo json_encode($comment_on !== null ? ['id' => 1000 + count($earlier)] : ['number' => $n, 'html_url' => 'https://github.com/' . $m[1] . '/issues/' . $n]);
+	exit;
+}
+
 $req = json_decode($body, true) ?: [];
 $headers = function_exists('getallheaders') ? getallheaders() : [];
 file_put_contents($log, json_encode([
@@ -115,6 +179,16 @@ $report = static fn (array $over = []) => $over + [
 	'version' => '',
 ];
 $tool_names = array_column($req['tools'] ?? [], 'name');
+if ($tool_names === ['record_bug_report'] && str_contains(json_encode($req['system'] ?? ''), 'You keep a bug report up to date'))
+{
+	// A later post read for its issue (1.2.0): MARKER_FOLLOW adds a version and a system.
+	if (!str_contains($first, 'MARKER_FOLLOW'))
+	{
+		reply([['type' => 'text', 'text' => 'NO']], 'end_turn', $model, ['input_tokens' => 400, 'output_tokens' => 5, 'cache_read_input_tokens' => 0]);
+	}
+	reply([['type' => 'tool_use', 'id' => 'toolu_follow_1', 'name' => 'record_bug_report', 'input' => $report(['title' => 'A new title Claude was told not to give', 'version' => '0.3.1', 'platform' => 'macOS 15 for @octocat'])]],
+		'tool_use', $model, ['input_tokens' => 400, 'output_tokens' => 120, 'cache_read_input_tokens' => 0]);
+}
 if ($tool_names === ['record_bug_report'])
 {
 	// Report capture: one call, no lookups.
@@ -122,12 +196,46 @@ if ($tool_names === ['record_bug_report'])
 	{
 		reply([['type' => 'text', 'text' => 'NO']], 'end_turn', $model, ['input_tokens' => 400, 'output_tokens' => 5, 'cache_read_input_tokens' => 0]);
 	}
-	reply([['type' => 'tool_use', 'id' => 'toolu_cap_1', 'name' => 'record_bug_report', 'input' => $report()]],
+	$input = $report();
+	// MARKER_OXTB7: a bug in OXTB7, read from a watched forum while filing is on (1.2.0).
+	if (str_contains($first, 'MARKER_OXTB7'))
+	{
+		$input = $report(['title' => 'OXTB7 freezes when the message box opens', 'component' => 'IDE', 'summary' => 'In OXTB7 the IDE stops responding when the message box opens.']);
+		if (isset($req['tools'][0]['input_schema']['properties']['repository']) || isset($req['tools'][0]['inputSchema']['properties']['repository']))
+		{
+			$input['repository'] = 'SethMorrowSoftware/OXTB7';
+		}
+	}
+	reply([['type' => 'tool_use', 'id' => 'toolu_cap_1', 'name' => 'record_bug_report', 'input' => $input]],
 		'tool_use', $model, ['input_tokens' => 400, 'output_tokens' => 120, 'cache_read_input_tokens' => 0]);
 }
 if (str_contains($first, 'MARKER_BUG') && !$is_tool_turn)
 {
 	$input = str_contains($first, 'MARKER_BUG2') ? $report(['version' => '0.2.9', 'steps' => '']) : $report();
+	if (str_contains($first, 'MARKER_BUGEXT'))
+	{
+		$input = $report(['title' => 'pdfxt crashes opening a PDF with @everyone in its title', 'component' => 'pdfxt', 'summary' => 'pdfxtOpen on a PDF whose title has @everyone closes the IDE; see #1.']);
+	}
+	if (str_contains($first, 'MARKER_BUGNEAR'))
+	{
+		$input = $report(['title' => 'Stack crashes when saving to a network share']);
+	}
+	if (str_contains($first, 'MARKER_BUGNEW'))
+	{
+		$input = $report(['title' => 'Dictionary search ignores accented letters', 'component' => 'dictionary']);
+	}
+	if (str_contains($first, 'MARKER_BUGSLOW'))
+	{
+		$input = $report(['title' => 'Field text loses its style after a paste', 'component' => 'fields']);
+	}
+	// While reports are filed on GitHub the tool asks for a repository.
+	foreach ($req['tools'] ?? [] as $t)
+	{
+		if (($t['name'] ?? '') === 'record_bug_report' && (isset($t['input_schema']['properties']['repository']) || isset($t['inputSchema']['properties']['repository'])))
+		{
+			$input['repository'] = str_contains($first, 'MARKER_BUGEXT') ? 'SethMorrowSoftware/xtalk-suite' : (str_contains($first, 'MARKER_BUGNEW') ? 'evil/elsewhere' : 'SethMorrowSoftware/OpenXTalk-Beyond');
+		}
+	}
 	reply([['type' => 'tool_use', 'id' => 'toolu_bug_1', 'name' => 'record_bug_report', 'input' => $input]], 'tool_use', $model);
 }
 

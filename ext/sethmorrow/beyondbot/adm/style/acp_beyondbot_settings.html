@@ -44,6 +44,13 @@
 			<input class="button2" type="submit" name="clear_error" value="{{ lang('ACP_BEYONDBOT_CLEAR_ERROR') }}"></dd>
 	</dl>
 	{% endif %}
+	{% if STATUS_GITHUB_ERROR %}
+	<dl>
+		<dt><label>{{ lang('ACP_BEYONDBOT_STATUS_GITHUB_ERROR') }}</label></dt>
+		<dd><span class="error">{{ STATUS_GITHUB_ERROR|e }}</span><br>
+			<span>{{ lang('ACP_BEYONDBOT_GITHUB_ERROR_EXPLAIN') }}</span></dd>
+	</dl>
+	{% endif %}
 	{{ S_FORM_TOKEN }}
 </fieldset>
 </form>
@@ -156,6 +163,36 @@
 	<dl>
 		<dt><label for="beyondbot_report_repo">{{ lang('ACP_BEYONDBOT_REPORT_REPO') ~ lang('COLON') }}</label><br><span>{{ lang('ACP_BEYONDBOT_REPORT_REPO_EXPLAIN') }}</span></dt>
 		<dd><input type="text" class="inputbox" id="beyondbot_report_repo" name="beyondbot_report_repo" value="{{ BEYONDBOT_REPORT_REPO|e }}" size="50"></dd>
+	</dl>
+</fieldset>
+
+<fieldset>
+	<legend>{{ lang('ACP_BEYONDBOT_ISSUES_HEAD') }}</legend>
+	<p>{{ lang('ACP_BEYONDBOT_ISSUES_INTRO') }}</p>
+	<dl>
+		<dt><label for="beyondbot_issues_auto">{{ lang('ACP_BEYONDBOT_ISSUES_AUTO') ~ lang('COLON') }}</label><br><span>{{ lang('ACP_BEYONDBOT_ISSUES_AUTO_EXPLAIN') }}</span></dt>
+		<dd><label><input type="radio" class="radio" id="beyondbot_issues_auto" name="beyondbot_issues_auto" value="1"{% if BEYONDBOT_ISSUES_AUTO %} checked="checked"{% endif %}> {{ lang('YES') }}</label>
+			<label><input type="radio" class="radio" name="beyondbot_issues_auto" value="0"{% if not BEYONDBOT_ISSUES_AUTO %} checked="checked"{% endif %}> {{ lang('NO') }}</label>
+			{% if BEYONDBOT_ISSUES_AUTO and not BEYONDBOT_ISSUES_READY %}<br><span class="error">{{ lang('ACP_BEYONDBOT_ISSUES_NOT_READY') }}</span>{% endif %}</dd>
+	</dl>
+	<dl>
+		<dt><label for="beyondbot_github_token">{{ lang('ACP_BEYONDBOT_GITHUB_TOKEN') ~ lang('COLON') }}</label><br><span>{{ lang('ACP_BEYONDBOT_GITHUB_TOKEN_EXPLAIN') }}</span></dt>
+		<dd><input type="password" class="inputbox" id="beyondbot_github_token" name="beyondbot_github_token" value="" size="50" autocomplete="new-password"><br>
+			{% if BEYONDBOT_TOKEN_SET %}{{ lang('ACP_BEYONDBOT_KEY_SAVED', BEYONDBOT_TOKEN_HINT|e) }}
+			<label><input type="checkbox" class="radio" name="beyondbot_remove_github_token" value="1"> {{ lang('ACP_BEYONDBOT_REMOVE_TOKEN') }}</label>
+			{% else %}{{ lang('ACP_BEYONDBOT_TOKEN_NONE') }}{% endif %}</dd>
+	</dl>
+	<dl>
+		<dt><label for="beyondbot_issue_repos">{{ lang('ACP_BEYONDBOT_ISSUE_REPOS') ~ lang('COLON') }}</label><br><span>{{ lang('ACP_BEYONDBOT_ISSUE_REPOS_EXPLAIN') }}</span></dt>
+		<dd><textarea id="beyondbot_issue_repos" name="beyondbot_issue_repos" rows="6" cols="80">{{ BEYONDBOT_ISSUE_REPOS|e }}</textarea></dd>
+	</dl>
+	<dl>
+		<dt><label for="beyondbot_issue_labels">{{ lang('ACP_BEYONDBOT_ISSUE_LABELS') ~ lang('COLON') }}</label><br><span>{{ lang('ACP_BEYONDBOT_ISSUE_LABELS_EXPLAIN') }}</span></dt>
+		<dd><input type="text" class="inputbox" id="beyondbot_issue_labels" name="beyondbot_issue_labels" value="{{ BEYONDBOT_ISSUE_LABELS|e }}" size="40"></dd>
+	</dl>
+	<dl>
+		<dt><label for="beyondbot_bug_name">{{ lang('ACP_BEYONDBOT_BUG_NAME') ~ lang('COLON') }}</label><br><span>{{ lang('ACP_BEYONDBOT_BUG_NAME_EXPLAIN') }}</span></dt>
+		<dd><input type="text" class="inputbox" id="beyondbot_bug_name" name="beyondbot_bug_name" value="{{ BEYONDBOT_BUG_NAME|e }}" size="30"></dd>
 	</dl>
 </fieldset>
 

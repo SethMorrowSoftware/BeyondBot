@@ -19,6 +19,8 @@
 		<dd>{{ r.REPORTER|e }}, {{ r.CREATED }}{% if r.UPDATED %} ({{ lang('ACP_BEYONDBOT_REPORT_UPDATED', r.UPDATED) }}){% endif %}
 			&middot; {{ lang('ACP_BEYONDBOT_REPORT_SOURCE_' ~ r.SOURCE|upper) }}
 			{% if r.U_POST %} &middot; <a href="{{ r.U_POST }}">{{ lang('ACP_BEYONDBOT_REPORT_POST') }}</a>{% endif %}
+			{% if r.U_ISSUE %} &middot; <a href="{{ r.U_ISSUE|e }}" target="_blank" rel="noopener noreferrer">{{ r.ISSUE_REPO|e }}</a>{% endif %}
+			{% if r.ISSUE_STATE %} &middot; <span class="error">{{ lang('ACP_BEYONDBOT_REPORT_NOT_FILED', r.ISSUE_TRIES) }}</span>{% endif %}
 			{% if r.DUP_OF %}<br><strong>{{ lang('ACP_BEYONDBOT_REPORT_DUP', r.DUP_OF) }}</strong>{% endif %}</dd>
 	</dl>
 	{% if r.COMPONENT or r.PLATFORM or r.VERSION %}
@@ -62,7 +64,8 @@
 	<p class="submit-buttons">
 		<input type="hidden" name="report_id" value="{{ r.ID }}">
 		<input class="button1" type="submit" name="save" value="{{ lang('SUBMIT') }}">
-		{% if r.U_GITHUB %}<a class="button2" href="{{ r.U_GITHUB|e }}" target="_blank" rel="noopener noreferrer">{{ lang('ACP_BEYONDBOT_REPORT_GITHUB') }}</a>{% endif %}
+		{% if r.U_ISSUE %}<a class="button2" href="{{ r.U_ISSUE|e }}" target="_blank" rel="noopener noreferrer">{{ lang('ACP_BEYONDBOT_REPORT_OPEN_ISSUE') }}</a>
+		{% elseif r.U_GITHUB %}<a class="button2" href="{{ r.U_GITHUB|e }}" target="_blank" rel="noopener noreferrer">{{ lang('ACP_BEYONDBOT_REPORT_GITHUB') }}</a>{% endif %}
 		<input class="button2" type="submit" name="delete" value="{{ lang('DELETE') }}">
 	</p>
 	{{ S_FORM_TOKEN }}

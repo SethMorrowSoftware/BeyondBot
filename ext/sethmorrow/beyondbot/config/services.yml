@@ -68,6 +68,7 @@ services:
             - '@sethmorrow.beyondbot.store'
             - '@text_formatter.utils'
             - '@user'
+            - '@sethmorrow.beyondbot.reports'
         tags:
             - { name: event.listener }
 

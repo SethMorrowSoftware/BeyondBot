@@ -23,7 +23,7 @@ port=${FAKE_PORT:-8765}
 
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
-rm -rf "$work/board" "$work/kb" "$work/board.sqlite3" "$work/fake.jsonl"
+rm -rf "$work/board" "$work/kb" "$work/board.sqlite3" "$work/fake.jsonl" "$work/fake.jsonl.github"
 
 echo "== building the docs bundle"
 python3 "$repo/tools/build_knowledge.py" --oxt "$oxt" --suite "$suite" --out "$work/kb" >/dev/null
