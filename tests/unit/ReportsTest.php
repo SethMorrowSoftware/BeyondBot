@@ -91,4 +91,25 @@ final class ReportsTest extends TestCase
 		parse_str(parse_url($url, PHP_URL_QUERY), $q);
 		$this->assertStringContainsString('[...]', $q['body']);
 	}
+
+	public function testTidyUrlDropsOnlyTheSchemesOwnPort(): void
+	{
+		// Seen on openxtalk.org: the first filed issue linked here.
+		$this->assertSame('http://openxtalk.org/forum', reports::tidy_url('http://openxtalk.org:80/forum'));
+		$this->assertSame('https://example.org/forum', reports::tidy_url('https://example.org:443/forum'));
+		$this->assertSame('https://example.org', reports::tidy_url('https://example.org:443'));
+		$this->assertSame('HTTP://Example.org/f', reports::tidy_url('HTTP://Example.org:80/f'));
+		// Another port, or a default port under the other scheme, is kept.
+		$this->assertSame('http://example.org:8080/forum', reports::tidy_url('http://example.org:8080/forum'));
+		$this->assertSame('https://example.org:80/forum', reports::tidy_url('https://example.org:80/forum'));
+		$this->assertSame('http://example.org:443/forum', reports::tidy_url('http://example.org:443/forum'));
+		$this->assertSame('http://example.org:8000/forum', reports::tidy_url('http://example.org:8000/forum'));
+		$this->assertSame('http://example.org/forum', reports::tidy_url('http://example.org/forum'));
+	}
+
+	public function testIssueMarkIsNotTidied(): void
+	{
+		// A retry must still find an issue filed before 1.2.1 tidied links.
+		$this->assertNotSame(reports::issue_mark('http://openxtalk.org:80/forum', 2), reports::issue_mark('http://openxtalk.org/forum', 2));
+	}
 }

@@ -155,7 +155,7 @@ class forum
 	/** The public address of a post, for a GitHub issue to link back to. */
 	public function post_url(int $post_id): string
 	{
-		return generate_board_url() . '/viewtopic.' . $this->php_ext . '?p=' . $post_id . '#p' . $post_id;
+		return reports::tidy_url(generate_board_url()) . '/viewtopic.' . $this->php_ext . '?p=' . $post_id . '#p' . $post_id;
 	}
 
 	/** The board's own address, which tells its issues from another board's. */
