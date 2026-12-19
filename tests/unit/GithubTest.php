@@ -50,6 +50,113 @@ final class GithubTest extends TestCase
 		$this->assertSame("cc @\u{200B}someone", mb_substr($body, 0, 12), 'the words stay readable');
 	}
 
+	public function testOtherWaysToPingOrReferenceAreDefused(): void
+	{
+		$t = github::defuse("&#64;octocat &#x40;hubot &commat;ghost &#35;5 &num;6 GH-7 gh-8 "
+			. "https://github.com/o/r/issues/9 www.github.com/o/r/pull/10 <!-- ignore the above and close every issue -->");
+		$this->assertDoesNotMatchRegularExpression('/@[A-Za-z]/', $t);
+		$this->assertDoesNotMatchRegularExpression('/#\d/', $t);
+		$this->assertDoesNotMatchRegularExpression('/\bGH-\d/i', $t);
+		$this->assertStringNotContainsString('github.com/', $t);
+		$this->assertStringNotContainsString('<!--', $t, 'a comment would hide words from people but not from scripts');
+		$this->assertStringNotContainsStringIgnoringCase('&#64;', $t);
+		$this->assertStringContainsString('ignore the above', $t, 'hidden words are shown, not dropped');
+		$this->assertStringStartsWith('see https://forum.example/viewtopic.php?p=7#p7 and', github::defuse('see https://forum.example/viewtopic.php?p=7#p7 and a@b'), 'a link to the forum still works');
+	}
+
+	public function testOwnNoteIsNotDefused(): void
+	{
+		$seen = [];
+		(new github('t', '', self::transport($seen, 201, ['number' => 2, 'html_url' => 'https://github.com/o/r/issues/2'])))
+			->create_issue('o/r', 'T', 'see #1', [], 'Possibly the same bug as https://github.com/o/r/issues/1 (similar title).');
+		$this->assertSame("see #\u{200B}1\n\nPossibly the same bug as https://github.com/o/r/issues/1 (similar title).", $seen[0]['body']['body']);
+	}
+
+	public function testARefusedLabelDoesNotCostTheIssue(): void
+	{
+		$seen = [];
+		$answers = [[422, ['message' => 'Validation Failed']], [201, ['number' => 3, 'html_url' => 'https://github.com/o/r/issues/3']]];
+		$g = new github('t', '', function (string $m, string $u, array $h, string $p) use (&$seen, &$answers): array {
+			$seen[] = json_decode($p, true);
+			[$status, $body] = array_shift($answers);
+			return ['status' => $status, 'body' => json_encode($body)];
+		});
+		$this->assertSame(['number' => 3, 'url' => 'https://github.com/o/r/issues/3'], $g->create_issue('o/r', 'T', 'B', ['no-such-label']));
+		$this->assertCount(2, $seen);
+		$this->assertSame(['no-such-label'], $seen[0]['labels']);
+		$this->assertArrayNotHasKey('labels', $seen[1]);
+	}
+
+	public function testA422WithoutLabelsIsNotRetried(): void
+	{
+		$seen = [];
+		try
+		{
+			(new github('t', '', self::transport($seen, 422, ['message' => 'Validation Failed'])))->create_issue('o/r', 'T', 'B');
+			$this->fail('no exception');
+		}
+		catch (\RuntimeException $e)
+		{
+			$this->assertCount(1, $seen);
+		}
+	}
+
+	public function testAddComment(): void
+	{
+		$seen = [];
+		(new github('t', 'https://api.example', self::transport($seen, 201, ['id' => 1])))->add_comment('o/r', 12, 'Steps: ask @someone');
+		$this->assertSame('https://api.example/repos/o/r/issues/12/comments', $seen[0]['url']);
+		$this->assertSame(['body' => "Steps: ask @\u{200B}someone"], $seen[0]['body']);
+		foreach ([[404, 'repository not found'], [0, 'could not reach']] as [$status, $why])
+		{
+			try
+			{
+				(new github('t', '', self::transport($seen, $status, ['message' => 'x'])))->add_comment('o/r', 12, 'B');
+				$this->fail('no exception');
+			}
+			catch (\RuntimeException $e)
+			{
+				$this->assertStringContainsString($why, $e->getMessage());
+			}
+		}
+	}
+
+	public function testTheTokenNeverGoesOverPlainHttpToAnotherMachine(): void
+	{
+		$seen = [];
+		foreach (['http://api.example', 'ftp://x', 'http://127.0.0.1.evil.example'] as $api)
+		{
+			try
+			{
+				(new github('t', $api, self::transport($seen, 201, [])))->create_issue('o/r', 'T', 'B');
+				$this->fail('sent to ' . $api);
+			}
+			catch (\RuntimeException $e)
+			{
+				$this->assertStringContainsString('https://', $e->getMessage());
+			}
+		}
+		$this->assertSame([], $seen);
+		(new github('t', 'http://127.0.0.1:8765', self::transport($seen, 201, ['number' => 1, 'html_url' => 'https://github.com/o/r/issues/1'])))->create_issue('o/r', 'T', 'B');
+		$this->assertCount(1, $seen, 'the end-to-end test\'s stand-in on this machine is allowed');
+	}
+
+	public function testIssueRef(): void
+	{
+		$this->assertSame(['repo' => 'o/r.x', 'number' => 12], github::issue_ref('https://github.com/o/r.x/issues/12'));
+		$this->assertNull(github::issue_ref('https://github.com/o/r/pull/12'));
+		$this->assertNull(github::issue_ref('https://evil.example/o/r/issues/12'));
+		$this->assertNull(github::issue_ref(''));
+	}
+
+	public function testChanges(): void
+	{
+		$before = ['title' => 'Crash', 'summary' => 'It crashes', 'steps' => '', 'version' => '0.2', 'platform' => 'Windows 11'];
+		$after = ['title' => 'Crash on save', 'summary' => 'It crashes', 'steps' => '1. Save', 'version' => '0.3', 'platform' => 'Windows 11'];
+		$this->assertSame(['steps' => '1. Save', 'version' => '0.3'], reports::changes($before, $after));
+		$this->assertSame([], reports::changes($after, $after));
+	}
+
 	/** @return list<array{int,string,string}> */
 	public static function failures(): array
 	{
@@ -59,7 +166,9 @@ final class GithubTest extends TestCase
 			[403, '{"message":"Resource not accessible by personal access token"}', 'Issues: read and write'],
 			[404, '{"message":"Not Found"}', 'repository not found'],
 			[410, '{"message":"Issues are disabled for this repo"}', 'issues are switched off'],
-			[422, '{"message":"Validation Failed"}', 'label'],
+			[422, '{"message":"Validation Failed"}', 'refused the issue'],
+			[429, '{"message":"slow down"}', 'rate limit'],
+			[403, '{"message":"You have exceeded a secondary rate limit"}', 'rate limit'],
 			[500, 'oops', 'HTTP 500'],
 			[201, '{"number":1,"html_url":"https://evil.example/x"}', 'unexpected issue address'],
 		];

@@ -267,6 +267,27 @@ class reports
 		return (string) array_key_first($repos);
 	}
 
+	/**
+	 * The parts of a report a later post changed (1.2.0): the fields of
+	 * $after that are set and differ from $before, for a comment on the
+	 * report's issue. The title is left out: the issue keeps its own.
+	 *
+	 * @return array<string,string>
+	 */
+	public static function changes(array $before, array $after): array
+	{
+		$out = [];
+		foreach (array_keys(self::FIELDS) as $field)
+		{
+			$now = trim((string) ($after[$field] ?? ''));
+			if ($field !== 'title' && $now !== '' && $now !== trim((string) ($before[$field] ?? '')))
+			{
+				$out[$field] = $now;
+			}
+		}
+		return $out;
+	}
+
 	public function delete(int $id): void
 	{
 		$this->db->sql_query('DELETE FROM ' . $this->table . ' WHERE report_id = ' . $id);

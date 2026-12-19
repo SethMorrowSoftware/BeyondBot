@@ -152,13 +152,35 @@ class forum
 		return $tags;
 	}
 
-	/** Whether any visible post came after this one in its topic. */
 	/** The public address of a post, for a GitHub issue to link back to. */
 	public function post_url(int $post_id): string
 	{
 		return generate_board_url() . '/viewtopic.' . $this->php_ext . '?p=' . $post_id . '#p' . $post_id;
 	}
 
+	/**
+	 * Whether a visitor who is not logged in may read this forum (1.2.0).
+	 * Only then is a report from it put in a public GitHub issue: words
+	 * posted where only members or staff can read stay on the board.
+	 */
+	public function guests_can_read(int $forum_id): bool
+	{
+		$list = $this->auth->acl_get_list(ANONYMOUS, 'f_read', $forum_id);
+		return !empty($list[$forum_id]['f_read']);
+	}
+
+	/** Whether a member other than $except_user_id goes by this name (phpBB's own comparison: case and accents folded). */
+	public function name_taken(string $name, int $except_user_id): bool
+	{
+		$result = $this->db->sql_query_limit('SELECT user_id FROM ' . USERS_TABLE . "
+			WHERE username_clean = '" . $this->db->sql_escape(utf8_clean_string($name)) . "'
+				AND user_id <> " . $except_user_id, 1);
+		$taken = (bool) $this->db->sql_fetchrow($result);
+		$this->db->sql_freeresult($result);
+		return $taken;
+	}
+
+	/** Whether any visible post came after this one in its topic. */
 	public function has_later_posts(int $topic_id, int $post_id): bool
 	{
 		$result = $this->db->sql_query_limit('SELECT post_id FROM ' . POSTS_TABLE . '

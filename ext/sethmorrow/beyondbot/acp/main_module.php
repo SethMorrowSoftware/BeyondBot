@@ -155,6 +155,16 @@ class main_module
 			{
 				$errors[] = $language->lang('ACP_BEYONDBOT_BAD_BOT_NAME');
 			}
+			elseif ($bug_name !== '')
+			{
+				// A member with that name would have every post that tags them
+				// queued as a bug report, and could pass for the bot.
+				$taken = $c->get('sethmorrow.beyondbot.forum')->name_taken($bug_name, (int) $config['beyondbot_user_id']);
+				if ($taken)
+				{
+					$errors[] = $language->lang('ACP_BEYONDBOT_BUG_NAME_TAKEN', $bug_name);
+				}
+			}
 
 			if ($new_key !== '' && !preg_match('/^[A-Za-z0-9_\-]{20,300}$/', $new_key))
 			{
@@ -198,7 +208,7 @@ class main_module
 					// A new token is the usual fix for a refused one.
 					$config->set('beyondbot_github_error', '');
 				}
-				if ($request->variable('beyondbot_remove_github_token', 0))
+				elseif ($request->variable('beyondbot_remove_github_token', 0))
 				{
 					$config_text->set('beyondbot_github_token', '');
 				}

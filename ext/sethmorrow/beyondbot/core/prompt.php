@@ -39,7 +39,7 @@ class prompt
 	 * the answer itself, so Claude never writes a link it might get wrong.
 	 */
 	public const ISSUE_NOTE = 'Each bug report you record is filed as a public GitHub issue so the member can follow it. Pick its repository from this list, by what the bug is in:';
-	public const ISSUE_NOTE_END = 'The forum adds the issue\'s link under your answer by itself: do not write a link to it or guess its number. You may say in one short sentence that the bug has been logged. Never promise when it will be fixed. Do not use the tool for questions, how-to help, feature requests or a mistake in the member\'s own script.';
+	public const ISSUE_NOTE_END = 'Because the issue is public, write the report about the bug only: leave out people\'s names, email addresses, passwords, keys, and file paths that hold a user name. The forum adds the issue\'s link under your answer by itself: do not write a link to it or guess its number. You may say in one short sentence that the bug has been logged. Never promise when it will be fixed. Do not use the tool for questions, how-to help, feature requests or a mistake in the member\'s own script.';
 
 	/** Told to Claude when the member called the bot by its bug-report name ("@Bug Bot"). */
 	public const BUG_CALL_NOTE = 'The member called you by your bug-report name, so they mean to report a bug. If the post describes one, record it with record_bug_report, then reply briefly: thank them, say in a sentence what you understood the bug to be, and ask for anything a maintainer would still need (the steps, the OXT-Beyond version, the operating system) that the post does not give. If there is a known workaround in the docs, give it. If the post is not a bug at all (a question, say), answer it as usual and do not record anything.';

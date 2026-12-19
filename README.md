@@ -110,7 +110,7 @@ Recommended:
 | GitHub repository for issues | SethMorrowSoftware/OpenXTalk-Beyond | where the Create GitHub issue button points |
 | File reports on GitHub | off | needs a token; see below |
 | Repositories it files in | OXT-Beyond, xtalk-suite, beyond-experimental, BeyondBot | one a line, `owner/name: what belongs there`; the first is the fallback |
-| Labels on new issues | bug | must exist in every listed repository |
+| Labels on new issues | bug | should exist in every listed repository; a refused label files the issue without labels |
 | Bug report name | Bug Bot | a second name members can call it by while filing is on |
 
 ### Filing bug reports on GitHub
@@ -129,11 +129,18 @@ Recommended:
 From then on, a bug told to `@Beyond Bot` or `@Bug Bot` is saved as
 before and opened as an issue, and the answer ends with "I have logged
 this bug on GitHub, where you can follow it: <link>". A later post in
-the same topic links the same issue; a bug whose title matches one
-already filed links that issue instead of opening another. The issue
-holds Claude's summary of the post and a link back to it, never the
-member's forum name, and any `@name` or `#123` from a post is made inert
-so it cannot ping anyone or touch other issues. Reports read from
+the same topic links the same issue, and what it adds to that bug (the
+steps, a version) goes on the issue as a comment. A bug whose title is
+the same as one already filed in the same repository links that issue
+instead of opening another; one whose title is only like it gets its
+own issue that names the other, because two titles alike are often two
+bugs. The issue holds Claude's summary of the post and a link back to
+it, never the member's forum name, and Claude is told to leave out
+names, email addresses, keys and paths with a user name. Any `@name`,
+`#123`, `GH-123` or link to another issue from a post is made inert so
+it cannot ping anyone or touch other issues, and an HTML comment is
+shown rather than hidden. Nothing from a forum guests cannot read is
+put on GitHub: the report stays on the Bug reports page. Reports read from
 forums ticked under **Also read every new topic in** are not filed:
 nobody asked, and there is nobody to give the link to. The daily report
 limit covers issues too. If GitHub refuses (an expired token, say), the

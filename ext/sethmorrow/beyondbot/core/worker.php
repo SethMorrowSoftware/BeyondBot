@@ -249,6 +249,8 @@ class worker
 			{
 				return 'Not saved: a report needs a title and a summary.';
 			}
+			// The topic's report as it was, to tell what this post adds to its issue.
+			$before = $file ? $this->reports->for_topic((int) $q['topic_id']) : null;
 			$r = $this->reports->save($fields, [
 				'topic_id' => (int) $q['topic_id'],
 				'post_id' => (int) $q['post_id'],
@@ -266,89 +268,156 @@ class worker
 			{
 				return $said . '. The maintainers will see it. Now answer the member as usual, without mentioning the report.';
 			}
-			$this->issue = $this->file_issue((int) $r['id'], (int) $r['dup_of'], $input['repository'] ?? null, $q);
-			if ($this->issue === null)
+			$issue = $this->file_issue((int) $r['id'], (int) $r['dup_of'], $input['repository'] ?? null, $q, $before);
+			// A second call in one answer finds the issue the first one opened:
+			// the member is still told it was just logged.
+			if (!($issue !== null && $this->issue !== null && $this->issue['kind'] === 'new' && $issue['url'] === $this->issue['url']))
+			{
+				$this->issue = $issue;
+			}
+			if ($issue === null)
 			{
 				return $said . '. It could not be filed on GitHub just now; the maintainers will still see it. Now answer the member as usual, without mentioning GitHub or an issue.';
 			}
-			return $said . ($this->issue['kind'] === 'new' ? ' and filed on GitHub' : ', which is already on GitHub')
+			if ($issue['kind'] === 'private')
+			{
+				return $said . '. This forum is not open to guests, so it is not put on GitHub (issues there are public); the maintainers will still see it. Now answer the member as usual, without mentioning GitHub or an issue.';
+			}
+			return $said . ($issue['kind'] === 'new' ? ' and filed on GitHub' : ', which is already on GitHub')
 				. '. The forum adds the issue\'s link under your answer. Now answer the member as usual, without writing a link to the issue.';
 		};
 	}
 
 	/**
 	 * Put a saved report on GitHub, once. A report already filed (a later
-	 * post in its topic) keeps its issue; a report like one already filed
-	 * points at that issue rather than opening a second; otherwise an
-	 * issue is opened in the repository Claude picked from the admin's
-	 * list. A failure leaves the report saved for the admin, logs why,
-	 * and never stops the answer.
+	 * post in its topic) keeps its issue, and what the post adds to the
+	 * same bug goes on that issue as a comment. A report whose title is
+	 * the same as one already filed in the same repository links that
+	 * issue rather than opening a second; one only like it gets its own
+	 * issue that names the other, because titles alike are often two bugs
+	 * and a person decides. Nothing from a forum guests cannot read is
+	 * put on GitHub. A failure leaves the report saved for the admin, logs
+	 * why, and never stops the answer.
 	 *
-	 * @return array{url:string,kind:string}|null
+	 * @param array|null $before the topic's report before this post saved it
+	 * @return array{url:string,kind:string}|null kind: new, known, tracked or private (url '')
 	 */
-	protected function file_issue(int $report_id, int $dup_of, $named_repo, array $q): ?array
+	protected function file_issue(int $report_id, int $dup_of, $named_repo, array $q, ?array $before = null): ?array
 	{
 		$report = $this->reports->get($report_id);
 		if (!$report)
 		{
 			return null;
 		}
-		if ((string) ($report['issue_url'] ?? '') !== '')
+		$own_url = (string) ($report['issue_url'] ?? '');
+		if ($own_url !== '')
 		{
-			return ['url' => (string) $report['issue_url'], 'kind' => 'tracked'];
+			if ($before && (string) $report['status'] === 'filed' && reports::alike((string) $before['title'], (string) $report['title']))
+			{
+				$this->comment_changes($report, $before, $q);
+			}
+			return ['url' => $own_url, 'kind' => 'tracked'];
 		}
 		if (in_array((string) $report['status'], ['not_a_bug', 'done', 'duplicate'], true))
 		{
 			// An admin already decided about this topic's report: a later post does not override them.
 			return null;
 		}
-		$now = $this->now();
-		$earlier = $dup_of ? $this->reports->get($dup_of) : null;
-		if ($earlier && (string) ($earlier['issue_url'] ?? '') !== '')
+		if (!$this->forum->guests_can_read((int) $q['forum_id']))
 		{
-			$this->reports->set_issue($report_id, (string) $earlier['issue_repo'], (string) $earlier['issue_url'], $now, true);
-			return ['url' => (string) $earlier['issue_url'], 'kind' => 'known'];
+			return ['url' => '', 'kind' => 'private'];
 		}
+		$now = $this->now();
 		$repo = reports::pick_repo($this->settings->issue_repos(), $named_repo);
+		$earlier = $dup_of ? $this->reports->get($dup_of) : null;
+		$earlier_url = $earlier && github::issue_ref((string) ($earlier['issue_url'] ?? '')) ? (string) $earlier['issue_url'] : '';
+		if ($earlier_url !== '' && strcasecmp((string) $earlier['issue_repo'], $repo) === 0
+			&& reports::normal_title((string) $earlier['title']) === reports::normal_title((string) $report['title']))
+		{
+			$this->reports->set_issue($report_id, (string) $earlier['issue_repo'], $earlier_url, $now, true);
+			return ['url' => $earlier_url, 'kind' => 'known'];
+		}
 		try
 		{
 			$issue = ($this->github_factory)($this->settings->github_token(), $this->settings->github_api())
-				->create_issue($repo, (string) $report['title'], reports::issue_body($report, $this->forum->post_url((int) $q['post_id']), 4000), $this->settings->issue_labels());
+				->create_issue($repo, (string) $report['title'], reports::issue_body($report, $this->forum->post_url((int) $q['post_id']), 4000),
+					$this->settings->issue_labels(), $earlier_url !== '' ? 'Possibly the same bug as ' . $earlier_url . ' (similar title).' : '');
 		}
 		catch (\Throwable $e)
 		{
-			$message = 'filing report #' . $report_id . ' in ' . $repo . ': ' . $e->getMessage();
-			if ($this->settings->github_error() !== $message)
-			{
-				$this->log?->add('critical', $this->settings->bot_user_id(), '127.0.0.1', 'LOG_BEYONDBOT_GITHUB_ERROR', false, [$message]);
-			}
-			$this->settings->set_github_error($message);
+			$this->github_failed('filing report #' . $report_id . ' in ' . $repo . ': ' . $e->getMessage());
 			return null;
 		}
 		$this->reports->set_issue($report_id, $repo, $issue['url'], $now);
+		$this->github_worked();
+		return ['url' => $issue['url'], 'kind' => 'new'];
+	}
+
+	/**
+	 * What a later post added to a report the bot filed, as a comment on
+	 * its issue, so a maintainer reading the issue sees the steps or the
+	 * version the member was asked for. Nothing is sent when nothing changed.
+	 */
+	protected function comment_changes(array $report, array $before, array $q): void
+	{
+		$ref = github::issue_ref((string) $report['issue_url']);
+		$changed = reports::changes($before, $report);
+		if (!$ref || !$changed)
+		{
+			return;
+		}
+		try
+		{
+			($this->github_factory)($this->settings->github_token(), $this->settings->github_api())
+				->add_comment($ref['repo'], $ref['number'], "A later post in the forum topic added this.\n\n" . reports::issue_body($changed, $this->forum->post_url((int) $q['post_id']), 4000));
+		}
+		catch (\Throwable $e)
+		{
+			$this->github_failed('adding to ' . $ref['repo'] . ' #' . $ref['number'] . ': ' . $e->getMessage());
+			return;
+		}
+		$this->github_worked();
+	}
+
+	/** Log a GitHub failure once (not again while it repeats) and show it in the status panel. */
+	protected function github_failed(string $message): void
+	{
+		if ($this->settings->github_error() !== mb_substr($message, 0, 255))
+		{
+			$this->log?->add('critical', $this->settings->bot_user_id(), '127.0.0.1', 'LOG_BEYONDBOT_GITHUB_ERROR', false, [$message]);
+		}
+		$this->settings->set_github_error($message);
+	}
+
+	protected function github_worked(): void
+	{
 		if ($this->settings->github_error() !== '')
 		{
 			$this->settings->set_github_error('');
 		}
-		return ['url' => $issue['url'], 'kind' => 'new'];
 	}
 
 	/** The line under an answer that links the GitHub issue its report went to, or nothing. */
 	protected function issue_line(): string
 	{
-		if ($this->issue === null)
+		if ($this->issue === null || $this->issue['url'] === '')
 		{
 			return '';
 		}
 		$key = ['new' => 'BEYONDBOT_ISSUE_FILED', 'known' => 'BEYONDBOT_ISSUE_KNOWN', 'tracked' => 'BEYONDBOT_ISSUE_TRACKED'][$this->issue['kind']];
 		// "OpenXTalk-Beyond #12" reads better than a long address phpBB would shorten with "...".
-		$label = preg_match('#^https://github\.com/[^/]+/([^/]+)/issues/(\d+)$#', $this->issue['url'], $m) ? $m[1] . ' #' . $m[2] : $this->issue['url'];
+		$ref = github::issue_ref($this->issue['url']);
+		$label = $ref ? substr($ref['repo'], strpos($ref['repo'], '/') + 1) . ' #' . $ref['number'] : $this->issue['url'];
 		return "\n\n" . $this->language->lang($key, '[url=' . $this->issue['url'] . ']' . $label . '[/url]');
 	}
 
 	protected function issue_detail(): string
 	{
-		return $this->issue === null ? '' : '; issue ' . $this->issue['kind'] . ' ' . $this->issue['url'];
+		if ($this->issue === null)
+		{
+			return '';
+		}
+		return $this->issue['kind'] === 'private' ? '; report not put on GitHub: the forum is not open to guests' : '; issue ' . $this->issue['kind'] . ' ' . $this->issue['url'];
 	}
 
 	/**

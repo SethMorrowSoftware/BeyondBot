@@ -96,6 +96,7 @@ final class PromptTest extends TestCase
 		$on = prompt::system('Primer', 'Extra', [], true, $repos);
 		$this->assertStringContainsString('record_bug_report tool', $on);
 		$this->assertStringContainsString(prompt::ISSUE_NOTE . "\n- o/main: the IDE\n- o/ext\n\n" . prompt::ISSUE_NOTE_END, $on);
+		$this->assertStringContainsString('leave out people\'s names, email addresses', $on, 'the issue is public: Claude is told to keep personal details out');
 		$this->assertStringNotContainsString('Do not mention the tool or the report', $on, 'the forum links the issue, so the old "never mention it" goes');
 		$this->assertStringEndsWith('Extra', $on);
 		$this->assertStringNotContainsString(prompt::ISSUE_NOTE, prompt::system('Primer', '', [], false, $repos), 'reports off: no issue note either');

@@ -84,7 +84,7 @@ class responder
 		if ($repos)
 		{
 			$names = array_keys($repos);
-			$tool['description'] = str_replace('Save a bug report for the OXT-Beyond maintainers to look at later.', 'Save a bug report for the OXT-Beyond maintainers and file it as a public GitHub issue.', $tool['description']);
+			$tool['description'] = str_replace('Save a bug report for the OXT-Beyond maintainers to look at later.', 'Save a bug report for the OXT-Beyond maintainers and file it as a public GitHub issue (so no names, email addresses, passwords, keys or paths with a user name in it).', $tool['description']);
 			$tool['inputSchema']['properties']['repository'] = [
 				'type' => 'string',
 				'enum' => $names,

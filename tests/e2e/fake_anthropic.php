@@ -16,7 +16,8 @@
  *   MARKER_BUG2    the same, with a version and no steps (an update)
  *   MARKER_BUGEXT  a different bug, in an extension (its repository, xtalk-suite)
  *   MARKER_BUGNEW  another different bug, no repository named
- *   /repos/O/R/issues  GitHub's create-an-issue (see below)
+ *   MARKER_BUGNEAR a bug whose title is only like MARKER_BUG's (a new issue naming that one)
+ *   /repos/O/R/issues, /repos/O/R/issues/N/comments  GitHub (see below)
  *   (report capture: only the report tool offered) a report, or "NO"
  *                  when the post says MARKER_NOTBUG
  *   (none)         a lookup of "put", then an answer that uses it
@@ -25,15 +26,18 @@
 $log = getenv('FAKE_LOG') ?: sys_get_temp_dir() . '/fake_anthropic.jsonl';
 $body = file_get_contents('php://input');
 
-// A stand-in for GitHub's "create an issue" too (1.2.0), logged to its
-// own file so the Claude requests keep their order. A token with
-// "refused" in it gets GitHub's 401; otherwise issues are numbered 1, 2...
-if (preg_match('#^/repos/([^/]+/[^/]+)/issues$#', $_SERVER['REQUEST_URI'] ?? '', $m))
+// A stand-in for GitHub's "create an issue" and "comment on an issue"
+// too (1.2.0), logged to its own file so the Claude requests keep their
+// order. A token with "refused" in it gets GitHub's 401; otherwise issues
+// are numbered 1, 2... and a comment's line carries its issue's number.
+if (preg_match('#^/repos/([^/]+/[^/]+)/issues(?:/(\d+)/comments)?$#', $_SERVER['REQUEST_URI'] ?? '', $m))
 {
 	$gh_log = $log . '.github';
 	$headers = array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER);
-	$n = is_file($gh_log) ? count(array_filter(explode("\n", file_get_contents($gh_log)))) + 1 : 1;
-	file_put_contents($gh_log, json_encode(['repo' => $m[1], 'method' => $_SERVER['REQUEST_METHOD'], 'headers' => $headers, 'body' => json_decode($body, true)]) . "\n", FILE_APPEND);
+	$comment_on = isset($m[2]) && $m[2] !== '' ? (int) $m[2] : null;
+	$earlier = is_file($gh_log) ? array_map(fn ($l) => json_decode($l, true), array_filter(explode("\n", file_get_contents($gh_log)))) : [];
+	$n = count(array_filter($earlier, fn ($r) => ($r['comment_on'] ?? null) === null)) + 1;
+	file_put_contents($gh_log, json_encode(['repo' => $m[1], 'comment_on' => $comment_on, 'method' => $_SERVER['REQUEST_METHOD'], 'headers' => $headers, 'body' => json_decode($body, true)]) . "\n", FILE_APPEND);
 	header('Content-Type: application/json');
 	if (str_contains($headers['authorization'] ?? '', 'refused'))
 	{
@@ -42,7 +46,7 @@ if (preg_match('#^/repos/([^/]+/[^/]+)/issues$#', $_SERVER['REQUEST_URI'] ?? '',
 		exit;
 	}
 	http_response_code(201);
-	echo json_encode(['number' => $n, 'html_url' => 'https://github.com/' . $m[1] . '/issues/' . $n]);
+	echo json_encode($comment_on !== null ? ['id' => 1000 + count($earlier)] : ['number' => $n, 'html_url' => 'https://github.com/' . $m[1] . '/issues/' . $n]);
 	exit;
 }
 
@@ -156,6 +160,10 @@ if (str_contains($first, 'MARKER_BUG') && !$is_tool_turn)
 	if (str_contains($first, 'MARKER_BUGEXT'))
 	{
 		$input = $report(['title' => 'pdfxt crashes opening a PDF with @everyone in its title', 'component' => 'pdfxt', 'summary' => 'pdfxtOpen on a PDF whose title has @everyone closes the IDE; see #1.']);
+	}
+	if (str_contains($first, 'MARKER_BUGNEAR'))
+	{
+		$input = $report(['title' => 'Stack crashes when saving to a network share']);
 	}
 	if (str_contains($first, 'MARKER_BUGNEW'))
 	{

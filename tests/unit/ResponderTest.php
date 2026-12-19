@@ -261,6 +261,8 @@ final class ResponderTest extends TestCase
 		$this->assertStringContainsString('If unsure, use o/main.', $r['description']);
 		$this->assertSame(array_keys($t['inputSchema']['properties']), $t['inputSchema']['required']);
 		$this->assertStringContainsString('GitHub issue', $t['description']);
+		$this->assertStringContainsString('no names, email addresses, passwords, keys', $t['description'], 'the issue is public');
+		$this->assertStringNotContainsString('email addresses', $plain['description'], 'the 1.1 description is unchanged');
 
 		$g = new FakeGateway(fn () => self::reply('end_turn', [], 'ok'));
 		(new responder($g, new FakeKnowledge(), ['model' => 'm', 'system' => 'S', 'reporter' => fn () => 'saved', 'repos' => $repos]))->answer('Q');
